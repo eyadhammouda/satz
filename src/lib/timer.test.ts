@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { elapsed, formatClock, IDLE_MS, isIdle, LESSON_MS, newClock, pause, ping, remaining } from './timer'
+import { elapsed, IDLE_MS, isIdle, newClock, pause, ping } from './timer'
 
-describe('lesson clock', () => {
+describe('practice clock', () => {
   it('counts time between close activity', () => {
     let c = ping(newClock(), 0)
     c = ping(c, 30_000)
     c = ping(c, 90_000)
     expect(c.activeMs).toBe(90_000)
-    expect(remaining(c, 90_000)).toBe(LESSON_MS - 90_000)
+    expect(elapsed(c, 90_000)).toBe(90_000)
   })
 
   it('does not count a long gap', () => {
@@ -33,12 +33,5 @@ describe('lesson clock', () => {
     c = ping(c, 10 * 60_000)
     c = ping(c, 10 * 60_000 + 5_000)
     expect(c.activeMs).toBe(25_000)
-  })
-
-  it('formats minutes and seconds', () => {
-    expect(formatClock(LESSON_MS)).toBe('30:00')
-    expect(formatClock(61_000)).toBe('1:01')
-    expect(formatClock(500)).toBe('0:01')
-    expect(formatClock(0)).toBe('0:00')
   })
 })

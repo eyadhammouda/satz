@@ -1,12 +1,9 @@
-/** One lesson lasts 30 minutes of active study. */
-export const LESSON_MS = 30 * 60_000
 /** Without a key press, click or tap for this long, the clock stops at the last activity. */
 export const IDLE_MS = 2 * 60_000
 
 /**
- * Counts active study time. Time only accrues between activity pings that are
- * close together, so leaving the tab, walking away or closing the laptop does
- * not use up the lesson.
+ * Counts active practice time for the stats. Time only accrues between activity pings that are
+ * close together, so leaving the tab, walking away or closing the laptop does not count.
  */
 export interface Clock {
   /** Active milliseconds counted so far. */
@@ -36,13 +33,4 @@ export function elapsed(clock: Clock, now: number): number {
   return clock.activeMs + Math.min(gap, IDLE_MS)
 }
 
-export const remaining = (clock: Clock, now: number) => Math.max(0, LESSON_MS - elapsed(clock, now))
-
 export const isIdle = (clock: Clock, now: number) => clock.lastActive !== null && now - clock.lastActive > IDLE_MS
-
-export function formatClock(ms: number): string {
-  const seconds = Math.ceil(ms / 1000)
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return `${m}:${String(s).padStart(2, '0')}`
-}

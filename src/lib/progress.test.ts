@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { COURSE_VERSION, emptyProgress, endLesson, introduce, recordAnswer, startLesson, type Progress } from './lesson'
-import { migrateFromCourse1, parseProgress, type LegacyRow } from './progress'
+import { COURSE_VERSION, DAILY_NEW, emptyProgress, endLesson, FRESH_START, introduce, recordAnswer, startLesson, type Progress } from './lesson'
+import { isBeforeFreshStart, migrateFromCourse1, parseProgress, type LegacyRow } from './progress'
 
 describe('progress storage', () => {
   it('round trips a progress with an open lesson and history', () => {
@@ -84,14 +84,26 @@ describe('moving from course 1', () => {
   })
 })
 
-describe('the move to 30-minute lessons', () => {
-  it('a lesson with 41 of 60 minutes left keeps its 19 used minutes, so 11 of 30 remain', async () => {
-    const { remaining } = await import('./timer')
+describe('sessions saved by the timed lessons', () => {
+  it('keep their practice minutes and get a study day and a goal when they move over', () => {
     let open = startLesson(emptyProgress(), 0)
     open = introduce(open, 0)
-    const lastActive = 19 * 60_000
-    open = { ...open, lesson: { ...open.lesson!, clock: { activeMs: 19 * 60_000, lastActive: null } } }
-    const p = migrateFromCourse1(parseProgress(JSON.parse(JSON.stringify({ ...open, course: 1 }))), [[0, 1, 'Das war ich.', 'That was me.']])
-    expect(remaining(p.lesson!.clock, lastActive)).toBe(11 * 60_000)
+    const old = { ...open.lesson!, clock: { activeMs: 19 * 60_000, lastActive: null } } as Record<string, unknown>
+    delete old.day
+    delete old.goal
+    const p = migrateFromCourse1(parseProgress(JSON.parse(JSON.stringify({ ...open, lesson: old, course: 1 }))), [[0, 1, 'Das war ich.', 'That was me.']])
+    expect(p.lesson!.clock.activeMs).toBe(19 * 60_000)
+    expect(p.lesson!.day).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(p.lesson!.goal).toBe(DAILY_NEW)
+  })
+})
+
+describe('the fresh start', () => {
+  it('marks progress with anything from before it, and nothing after it', () => {
+    expect(isBeforeFreshStart(emptyProgress())).toBe(false)
+    const before = introduce(startLesson(emptyProgress(), FRESH_START - 60_000), FRESH_START - 60_000)
+    expect(isBeforeFreshStart(before)).toBe(true)
+    const after = introduce(startLesson(emptyProgress(), FRESH_START + 60_000), FRESH_START + 60_000)
+    expect(isBeforeFreshStart(after)).toBe(false)
   })
 })
