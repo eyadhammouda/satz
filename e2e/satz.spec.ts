@@ -1,8 +1,8 @@
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { expect, test, type Page } from '@playwright/test'
 
-// 2026-12-04 18:00 local time.
-const START = new Date(2026, 11, 4, 18, 0)
+// 2026-12-20 18:00 local time, after the fresh start.
+const START = new Date(2026, 11, 20, 18, 0)
 const MIN = 60_000
 const DAY = 86_400_000
 
@@ -92,7 +92,7 @@ async function cardKey(page: Page) {
   if (await page.getByRole('heading', { name: "Today's goal is done" }).isVisible()) return 'done'
   const l = (await label(page).textContent()) ?? ''
   const g = (await german(page).count()) ? ((await german(page).textContent()) ?? '') : ''
-  const grading = await page.getByRole('button', { name: /Got it/ }).isVisible()
+  const grading = await page.getByRole('button', { name: /Knew it|Said it/ }).isVisible()
   return `${l}|${g}|${grading}|${(await played(page)).length}`
 }
 
@@ -111,9 +111,9 @@ async function answer(page: Page, pass = true) {
     await next(page)
     return 'intro'
   }
-  if (!(await page.getByRole('button', { name: /Got it/ }).isVisible())) {
+  if (!(await page.getByRole('button', { name: /Knew it|Said it/ }).isVisible())) {
     await page.keyboard.press('Space')
-    await expect(page.getByRole('button', { name: /Got it/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Knew it|Said it/ })).toBeVisible()
   }
   const before = await cardKey(page)
   await page.keyboard.press(pass ? '2' : '1')
@@ -143,7 +143,7 @@ test('a new sentence plays twice, then about a minute later it is checked by lis
   await next(page)
   await page.clock.fastForward(MIN)
   await next(page)
-  await expect(label(page)).toHaveText('Listen again')
+  await expect(label(page)).toHaveText('Quick check')
   await expect(page.getByText('What does it mean?')).toBeVisible()
   await expect.poll(async () => (await played(page)).at(-1)).toBe(first)
   await page.keyboard.press('Space')
@@ -186,7 +186,7 @@ test('a missed sentence comes back within minutes', async ({ page }) => {
   await next(page)
   await page.clock.fastForward(MIN)
   await next(page)
-  await expect(label(page)).toHaveText('Listen again')
+  await expect(label(page)).toHaveText('Quick check')
   await page.keyboard.press('Space')
   await page.keyboard.press('1')
   const before = (await played(page)).filter((t) => t === first).length
@@ -227,7 +227,7 @@ test("the next day opens with yesterday's sentences, checked by listening", asyn
   await expect(page.getByText('Today: 40 new sentences and 3 reviews')).toBeVisible()
   await page.getByRole('button', { name: "Start today's practice" }).click()
   for (let i = 0; i < 3; i++) {
-    await expect(label(page)).toHaveText('Listen')
+    await expect(label(page)).toHaveText('Review')
     await expect(page.getByRole('button', { name: 'Play again' })).toBeVisible()
     await answer(page)
   }
@@ -249,7 +249,7 @@ test('a speaking review shows the English, then plays the German', async ({ page
   await page.getByRole('button', { name: /Hear Peter/ }).click()
   await expect(german(page)).toHaveText(first)
   await expect.poll(async () => (await played(page)).at(-1)).toBe(first)
-  await page.getByRole('button', { name: /Got it/ }).click()
+  await page.getByRole('button', { name: /Knew it|Said it/ }).click()
   await expect(label(page)).toHaveText('New sentence')
 })
 
@@ -294,6 +294,22 @@ test('progress from the first course moves over, keeping every learned sentence'
   }
 })
 
+test('progress from before the fresh start is set aside, so the year begins at day 1', async ({ page }) => {
+  await fakeVoice(page)
+  await page.clock.install({ time: START })
+  const old = new Date(2026, 9, 10, 18, 0).getTime()
+  const card = { ...reviewCard(3, old), introduced: old }
+  await seed(page, { version: 2, course: 2, next: 2, cards: { 0: card, 1: card }, lesson: null, history: [], accepted: {}, extra: {}, reviews: [[0, old, 3]] })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Day 1 of 365' })).toBeVisible()
+  await expect(page.locator('dd').first()).toHaveText('0')
+  const p = await progress(page)
+  expect(Object.keys(p.cards)).toHaveLength(0)
+  expect(p.next).toBe(0)
+  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('satz.v2.before-fresh-start') ?? 'null'))
+  expect(Object.keys(kept.cards)).toHaveLength(2)
+})
+
 test('a new word shows its dictionary note', async ({ page }) => {
   await open(page)
   const [word, note] = await page.evaluate(async () => {
@@ -335,7 +351,8 @@ test('after enough answers, reviews are tuned to a fitted model', async ({ page 
     posted = route.request().postDataJSON()
     await route.fulfill({ json: { parameters: Array.from({ length: 21 }, (_, i) => [0.2, 1.2, 3, 16, 7, 0.5, 1.6, 0.01, 1.5, 0.15, 1, 1.9, 0.11, 0.3, 2.3, 0.2, 3, 0.5, 0.6, 0.2, 0.1][i]), logLoss: 0.3, defaultLogLoss: 0.4, reviews: 250 } })
   })
-  const reviews = Array.from({ length: 250 }, (_, i) => [i % 50, START.getTime() - (250 - i) * 3_600_000, i % 7 === 0 ? 1 : 3])
+  // Answers from the last few hours, after the fresh start.
+  const reviews = Array.from({ length: 250 }, (_, i) => [i % 50, START.getTime() - (250 - i) * 60_000, i % 7 === 0 ? 1 : 3])
   await page.addInitScript((data) => localStorage.setItem('satz.v2', data), JSON.stringify({ version: 2, course: 3, next: 0, cards: {}, lesson: null, history: [], accepted: {}, extra: {}, reviews }))
   await page.goto('/')
   await expect(page.getByText(/tuned to your memory, from 250 answers, 25% more accurate/)).toBeVisible()
@@ -356,7 +373,7 @@ test('progress survives reload, and export then import restores it', async ({ pa
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export' }).click()
   const download = await downloadPromise
-  expect(download.suggestedFilename()).toBe('satz-progress-2026-12-04.json')
+  expect(download.suggestedFilename()).toBe('satz-progress-2026-12-20.json')
   const path = test.info().outputPath('progress.json')
   await download.saveAs(path)
 
@@ -444,7 +461,7 @@ test('usable at 360px wide in dark mode', async ({ page }) => {
   await next(page)
   await page.keyboard.press('Space')
   expect(await overflow()).toBeLessThanOrEqual(0)
-  const height = await page.getByRole('button', { name: /Got it/ }).evaluate((el) => el.getBoundingClientRect().height)
+  const height = await page.getByRole('button', { name: /Knew it|Said it/ }).evaluate((el) => el.getBoundingClientRect().height)
   expect(height).toBeGreaterThanOrEqual(44)
   expect(problems).toEqual([])
 })

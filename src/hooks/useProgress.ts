@@ -1,14 +1,26 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { loadIndex, loadLegacyV1, setExtraSentences } from '@/lib/course'
-import { COURSE_VERSION, type Progress } from '@/lib/lesson'
-import { loadProgress, migrateFromCourse1, parseProgress, PROGRESS_KEY, saveProgress } from '@/lib/progress'
+import { COURSE_VERSION, emptyProgress, FRESH_START, type Progress } from '@/lib/lesson'
+import { isBeforeFreshStart, loadProgress, migrateFromCourse1, parseProgress, PROGRESS_KEY, saveProgress } from '@/lib/progress'
 import { newer, pullProgress, pushProgress } from '@/lib/sync'
 
 /** Longest gap between two saves to the server while progress keeps changing. */
 export const PUSH_EVERY_MS = 15 * 60_000
 
-/** Brings progress from an earlier course onto the current one. */
+/** Brings progress from an earlier course onto the current one, and sets aside anything from before the fresh start. */
 export async function upgrade(progress: Progress): Promise<Progress> {
+  const current = await toCurrentCourse(progress)
+  if (!isBeforeFreshStart(current)) return current
+  try {
+    localStorage.setItem(`${PROGRESS_KEY}.before-fresh-start`, JSON.stringify(current))
+  } catch {
+    // Keeping the old copy is only a courtesy.
+  }
+  // A fixed time, so every device and the server copy agree on the same empty start.
+  return { ...emptyProgress(), savedAt: FRESH_START }
+}
+
+async function toCurrentCourse(progress: Progress): Promise<Progress> {
   if (progress.course === COURSE_VERSION) return progress
   if (progress.course === 1) return migrateFromCourse1(progress, await loadLegacyV1())
   // Course 3 keeps course 2's sentences in the same order, in Austrian Standard German, so every card stays put.

@@ -30,6 +30,11 @@ export const NEW_MS = 75_000
 export const DAY_BUDGET_MS = 170 * 60_000
 /** Length of the challenge the home screen counts down. */
 export const CHALLENGE_DAYS = 365
+/**
+ * The learner's fresh start: progress from before this moment was set aside on 2026-12-03, so the year begins with
+ * an empty course (see `upgrade` in useProgress.ts).
+ */
+export const FRESH_START = Date.parse('2026-12-03T16:05:00+01:00')
 /** Everyday phrases live at positions from PHRASE_BASE up. A few come each day, among the new sentences. */
 export const PHRASE_BASE = 1_000_000
 export const PHRASES_PER_DAY = 3

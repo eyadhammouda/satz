@@ -1,5 +1,6 @@
 // Writes the README screenshots to docs/, light and dark, all on the macOS Sonoma wallpaper:
-// three desktop shots in a Safari window (home, a new sentence, a test) and three iPhones side by side.
+// three desktop shots in a Safari window (home, a new sentence, a listening review) and three iPhones side by side
+// (home, a speaking review, the listening stories).
 // The framing is cutaway's (https://github.com/half144/cutaway): its frame command for the windows,
 // and its phone drawing for the row of phones.
 // Needs cutaway in ~/.cutaway (or CUTAWAY_DIR) and Node 22. Run with: npm run screenshots
@@ -19,7 +20,7 @@ const { createDeviceFrame, deviceLayout, drawDeviceBody, drawScreen } = await cu
 const { mobileDevice } = await cutaway('src/plan.mjs')
 
 const PORT = 4175
-const NOW = new Date(2026, 9, 5, 15, 0)
+const NOW = new Date(2027, 0, 21, 18, 0)
 const URL = 'https://satz-app.vercel.app'
 const WALLPAPER = 'sonoma'
 const PHONE = mobileDevice('iPhone 15 Pro')
@@ -29,63 +30,80 @@ const PHONE_VIEWPORT = {
   height: PHONE.screen.height - PHONE.insets.top - PHONE.insets.bottom,
 }
 
-// A learner a few weeks in: 300 sentences learned, one lesson done today.
+// A learner on day 50 of the year: 1,980 sentences learned. `due` maps positions due now to their review count,
+// which decides the review mode (an odd count above 3 listens, an even one speaks).
 const DAY = 86_400_000
-const stored = JSON.stringify({
-  version: 2,
-  course: 2,
-  next: 300,
-  cards: Object.fromEntries(
-    Array.from({ length: 300 }, (_, i) => [
-      i,
-      {
-        due: NOW.getTime() + (i < 260 ? (i % 20) * DAY : -DAY),
-        stability: 8,
-        difficulty: 5,
-        elapsed_days: 3,
-        scheduled_days: 8,
-        learning_steps: 0,
-        reps: 4,
-        lapses: 0,
-        state: 2,
-        last_review: NOW.getTime() - 3 * DAY,
-        introduced: NOW.getTime() - 14 * DAY,
-      },
-    ]),
-  ),
-  lesson: null,
-  accepted: {},
-  extra: {},
-  reviews: [],
-  history: [{ started: NOW.getTime() - 3 * 3_600_000, ended: NOW.getTime() - 2 * 3_600_000, activeMs: 22 * 60_000, introduced: 12, reviewed: 41, firstTryCorrect: 33 }],
+const LEARNED = 1980
+const card = (due, reps) => ({
+  due,
+  stability: 8,
+  difficulty: 5,
+  elapsed_days: 3,
+  scheduled_days: 8,
+  learning_steps: 0,
+  reps,
+  lapses: 0,
+  state: 2,
+  last_review: NOW.getTime() - 3 * DAY,
+  introduced: NOW.getTime() - 30 * DAY,
 })
-// What to type for the test card, so one word shows as wrong.
-const wrong = (german) => german.replace(/^(\S+)/, (first) => (first === 'Ich' ? 'Du' : 'Ich'))
+const progress = (due = {}) =>
+  JSON.stringify({
+    version: 2,
+    course: 3,
+    next: LEARNED,
+    cards: Object.fromEntries(
+      Array.from({ length: LEARNED }, (_, i) => [i, due[i] ? card(NOW.getTime() - 60_000, due[i]) : card(NOW.getTime() + ((i % 20) + 1) * DAY, 6)]),
+    ),
+    lesson: null,
+    history: [],
+    accepted: {},
+    extra: {},
+    reviews: [],
+    model: null,
+    started: NOW.getTime() - 49 * DAY,
+    stories: [],
+    savedAt: NOW.getTime() - 3_600_000,
+  })
 
+const start = (page) => page.getByRole('button', { name: /practice/ }).click()
 const screens = {
-  home: async () => {},
-  // A new sentence, shown with its audio before it is tested.
-  intro: async (page) => {
-    await page.getByRole('button', { name: /lesson/ }).click()
-    await page.getByText('New sentence').waitFor()
+  // 40 reviews due today, and the day's 40 new sentences.
+  home: { progress: progress(Object.fromEntries(Array.from({ length: 40 }, (_, k) => [LEARNED - 40 + k, 5]))), show: async () => {} },
+  // Nothing due, so the next new sentence comes at once: "Dieser Sessel gefällt mir." with its Austrian word.
+  intro: {
+    progress: progress(),
+    show: async (page) => {
+      await start(page)
+      await page.getByText('New sentence').waitFor()
+    },
   },
-  // A test with one wrong word marked.
-  test: async (page) => {
-    await page.getByRole('button', { name: /lesson/ }).click()
-    await page.getByText('Review').waitFor()
-    const english = await page.locator('main > p').nth(1).textContent()
-    const german = await page.evaluate(async (en) => {
-      const rows = await (await fetch('/sentences/000.json')).json()
-      return rows.find((r) => r[2] === en)?.[1] ?? ''
-    }, english)
-    await page.getByPlaceholder('Type the German').fill(wrong(german))
-    await page.keyboard.press('Enter')
-    await page.getByRole('status').waitFor()
+  // A listening review, after "Show".
+  review: {
+    progress: progress({ 1968: 5 }),
+    show: async (page) => {
+      await start(page)
+      await page.getByText('What does it mean?').waitFor()
+      await page.keyboard.press('Space')
+      await page.getByRole('button', { name: /Knew it/ }).waitFor()
+    },
+  },
+  // A speaking review: the English, waiting for the learner to say it.
+  speak: {
+    progress: progress({ 1879: 4 }),
+    show: async (page) => {
+      await start(page)
+      await page.getByRole('button', { name: /Hear Peter/ }).waitFor()
+    },
+  },
+  stories: {
+    progress: progress(),
+    show: async (page) => {
+      await page.getByRole('button', { name: 'Listening stories' }).click()
+      await page.getByText("Today's story").waitFor()
+    },
   },
 }
-
-// A first lesson starts with a new sentence; the others open with reviews.
-const FRESH = new Set(['intro'])
 
 async function screenshot(browser, { scheme, phone, screen }) {
   const context = await browser.newContext({
@@ -96,14 +114,17 @@ async function screenshot(browser, { scheme, phone, screen }) {
   })
   const page = await context.newPage()
   await page.clock.install({ time: NOW })
-  if (!FRESH.has(screen)) await page.addInitScript((data) => localStorage.setItem('satz.v2', data), stored)
+  await page.addInitScript((data) => localStorage.setItem('satz.v2', data), screens[screen].progress)
   await page.addInitScript(() => {
     HTMLMediaElement.prototype.play = () => Promise.resolve()
   })
+  // The preview server has no API, and the day's phrase would come before the sentence shown.
+  await page.route('**/api/**', (route) => route.fulfill({ status: 204 }))
+  await page.route('**/sentences/phrases.json', (route) => route.fulfill({ json: [] }))
   await page.goto(`http://localhost:${PORT}`)
-  await page.getByRole('button', { name: /lesson/ }).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: /practice/ }).waitFor({ state: 'visible' })
   await page.waitForFunction(() => !document.querySelector('button[disabled]'))
-  await screens[screen](page)
+  await screens[screen].show(page)
   await page.waitForTimeout(300)
   const png = await page.screenshot()
   await context.close()
@@ -175,13 +196,13 @@ const browser = await chromium.launch(
 const raw = await mkdtemp(join(tmpdir(), 'satz-shots-'))
 try {
   for (const scheme of ['light', 'dark']) {
-    for (const screen of ['home', 'intro', 'test']) {
+    for (const screen of ['home', 'intro', 'review']) {
       const input = join(raw, `${screen}-${scheme}.png`)
       await writeFile(input, await screenshot(browser, { scheme, phone: false, screen }))
       frameWindow(input, `docs/desktop-${screen}-${scheme}.png`)
     }
     const phones = []
-    for (const screen of ['home', 'intro', 'test']) phones.push(await screenshot(browser, { scheme, phone: true, screen }))
+    for (const screen of ['home', 'speak', 'stories']) phones.push(await screenshot(browser, { scheme, phone: true, screen }))
     await phoneRow(phones, `docs/phones-${scheme}.png`)
   }
 } finally {

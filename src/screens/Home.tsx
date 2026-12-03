@@ -86,6 +86,12 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
       {total === null && (
         <p className="mt-4 text-[13px] text-muted-foreground">{failed ? 'Could not load the sentences. Reload to try again.' : 'Loading sentences'}</p>
       )}
+      {day <= 3 && !goalMet && (
+        <p className="mt-6 max-w-[340px] text-[13px] text-muted-foreground">
+          New sentences come first: listen, read, say each one twice. Quick checks follow: Peter says a sentence you just
+          saw, and you answer honestly whether you knew what it means. The app tells you when the day is done.
+        </p>
+      )}
 
       <dl className="mt-12 flex gap-10 tabular-nums">
         <Stat label="Sentences" value={String(learned)} />

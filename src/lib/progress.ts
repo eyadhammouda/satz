@@ -4,6 +4,7 @@ import {
   COURSE_VERSION,
   DAILY_NEW,
   emptyProgress,
+  FRESH_START,
   nextUnlearned,
   type ExtraSentence,
   type Lesson,
@@ -132,6 +133,16 @@ function parseModel(value: unknown): PersonalModel | null {
   if (!m || !Array.isArray(m.parameters) || m.parameters.length < 17 || !m.parameters.every(isNumber)) return null
   if (!isNumber(m.fitted) || !isCount(m.reviews) || !isNumber(m.logLoss) || !isNumber(m.defaultLogLoss)) return null
   return { parameters: m.parameters, fitted: m.fitted, reviews: m.reviews, logLoss: m.logLoss, defaultLogLoss: m.defaultLogLoss }
+}
+
+/** Whether any of this progress comes from before the fresh start, and so belongs to the old practice. */
+export function isBeforeFreshStart(p: Progress): boolean {
+  return (
+    (p.started !== null && p.started < FRESH_START) ||
+    Object.values(p.cards).some((c) => c.introduced < FRESH_START) ||
+    p.history.some((h) => h.started < FRESH_START) ||
+    p.reviews.some((r) => r[1] < FRESH_START)
+  )
 }
 
 /** One row of public/sentences/legacy-v1.json: [new position or -1, tatoeba id, german, english, alternatives?]. */

@@ -267,11 +267,16 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
       ) : (
         <main key={round} className="fade-in flex flex-1 flex-col pt-[12vh]">
           <p className="text-[13px] text-muted-foreground">
-            {step.mode === 'speak' ? 'Say it in German' : step.reason === 'review' ? 'Listen' : 'Listen again'}
+            {step.mode === 'speak' ? 'Say it in German' : step.reason === 'review' ? 'Review' : 'Quick check'}
           </p>
 
           {step.mode === 'speak' ? (
-            <p className="mt-3 text-[30px] leading-[1.2] font-medium tracking-[-0.02em] text-balance">{sentence.english}</p>
+            <>
+              <p className="mt-3 text-[30px] leading-[1.2] font-medium tracking-[-0.02em] text-balance">{sentence.english}</p>
+              {phase === 'question' && (
+                <p className="mt-4 text-[17px] text-muted-foreground">You learned this sentence before. Say it out loud in German, then hear Peter.</p>
+              )}
+            </>
           ) : phase === 'question' ? (
             <div className="mt-6 flex flex-col items-start gap-4">
               <Button
@@ -283,7 +288,9 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
               >
                 <Play className="size-6" />
               </Button>
-              <p className="text-[17px] text-muted-foreground">What does it mean?</p>
+              <p className="text-[17px] text-muted-foreground">
+                {step.reason === 'review' ? 'You learned this sentence before.' : 'You saw this sentence a minute ago.'} What does it mean?
+              </p>
             </div>
           ) : null}
 
@@ -302,15 +309,15 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
               </div>
               {step.mode === 'listen' && <p className="mt-3 text-[17px] text-muted-foreground">{sentence.english}</p>}
               <p className="mt-4 text-[15px] text-muted-foreground">
-                {step.mode === 'speak' ? 'Did you say it like that?' : 'Did you understand it?'} Say it aloud once more.
+                {step.mode === 'speak' ? 'Did you say it like that?' : 'Did you know what it means?'} Answer honestly, then say it aloud once more.
               </p>
               <div className="mt-8 flex gap-3">
                 <Button variant="secondary" size="lg" className="flex-1" onClick={() => grade(false)}>
-                  Missed
+                  {step.mode === 'speak' ? 'Not yet' : "Didn't know"}
                   <Kbd>1</Kbd>
                 </Button>
                 <Button ref={primaryRef} size="lg" className="flex-1" onClick={() => grade(true)}>
-                  Got it
+                  {step.mode === 'speak' ? 'Said it' : 'Knew it'}
                   <Kbd>2</Kbd>
                 </Button>
               </div>
