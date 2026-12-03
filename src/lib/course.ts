@@ -1,3 +1,4 @@
+import { registerClips, type ClipRow } from './audio'
 import type { ExtraSentence } from './lesson'
 import type { LegacyRow } from './progress'
 
@@ -57,6 +58,7 @@ function loadChunk(chunk: number, size: number): Promise<CourseSentence[]> {
           alternatives: alternatives ?? [],
         }))
         loaded.set(chunk, sentences)
+        void loadClips(chunk, sentences)
         return sentences
       },
       (error: unknown) => {
@@ -75,6 +77,41 @@ export async function ensureLoaded(indices: Iterable<number>): Promise<void> {
   const needed = new Set<number>()
   for (const i of indices) if (i >= 0 && i < total) needed.add(Math.floor(i / chunk))
   await Promise.all([...needed].map((n) => loadChunk(n, chunk)))
+}
+
+/** Registers Peter's recordings for a chunk: public/audio/course-NNN.json lists [position, start, end] in its bundle. */
+async function loadClips(chunk: number, sentences: CourseSentence[]) {
+  const bundle = `course-${String(chunk).padStart(3, '0')}`
+  const rows = await getJson<ClipRow[]>(`/audio/${bundle}.json`).catch(() => [])
+  const first = sentences[0]?.index ?? 0
+  registerClips(
+    rows.flatMap(([position, start, end]) => {
+      const s = sentences[position - first]
+      return s ? [[s.german, { bundle, start, end }] as const] : []
+    }),
+  )
+}
+
+/** Share of the words in everyday spoken German a learner knows after N sentences: [[sentences, percent], ...]. */
+export type Coverage = [sentences: number, percent: number][]
+
+let coveragePromise: Promise<Coverage> | undefined
+
+/** The coverage table from public/sentences/coverage.json, loaded once. Empty if it cannot be loaded. */
+export function loadCoverage(): Promise<Coverage> {
+  coveragePromise ??= getJson<Coverage>(`${BASE}coverage.json`).catch(() => {
+    coveragePromise = undefined
+    return []
+  })
+  return coveragePromise
+}
+
+/** Whole percent of spoken German understood after `learned` sentences, or null without a table. */
+export function coverageAt(table: Coverage, learned: number): number | null {
+  if (table.length === 0) return null
+  let best = table[0]
+  for (const row of table) if (row[0] <= learned) best = row
+  return Math.round(best[1])
 }
 
 /** A short dictionary note for a new word: [base form with article, what this form is, meaning]. */

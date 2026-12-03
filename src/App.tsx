@@ -7,11 +7,13 @@ import { fitModel, needsFit } from '@/lib/model'
 import Home from '@/screens/Home'
 import Lesson from '@/screens/Lesson'
 import ProgressView from '@/screens/Progress'
+import Stories from '@/screens/Stories'
 
 export default function App() {
   const { state, failed, setProgress } = useProgress()
   const [inLesson, setInLesson] = useState(false)
   const [showProgress, setShowProgress] = useState(false)
+  const [showStories, setShowStories] = useState(false)
   const voice = useGermanVoice()
 
   // Between lessons, refit the memory model to this learner's answers when enough new ones have come in.
@@ -44,6 +46,12 @@ export default function App() {
           <main className="flex flex-1 flex-col">
             {showProgress && state ? (
               <ProgressView progress={state.progress} onBack={() => setShowProgress(false)} />
+            ) : showStories && state ? (
+              <Stories
+                progress={state.progress}
+                onBack={() => setShowStories(false)}
+                onHeard={(id) => setProgress((p) => (p.stories.includes(id) ? p : { ...p, stories: [...p.stories, id] }))}
+              />
             ) : (
               <Home
                 state={state}
@@ -51,6 +59,7 @@ export default function App() {
                 onStart={start}
                 onImport={importProgress}
                 onShowProgress={() => setShowProgress(true)}
+                onShowStories={() => setShowStories(true)}
               />
             )}
           </main>

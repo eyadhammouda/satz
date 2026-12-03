@@ -1,6 +1,8 @@
 import { State } from 'ts-fsrs'
+import { studyDay } from './day'
 import {
   COURSE_VERSION,
+  DAILY_NEW,
   emptyProgress,
   nextUnlearned,
   type ExtraSentence,
@@ -56,6 +58,11 @@ function parseLesson(value: unknown): Lesson | null {
     firstTry: l.firstTry as Record<string, boolean>,
     passes: l.passes as Record<string, number>,
     sinceNew: isCount(l.sinceNew) ? l.sinceNew : 0,
+    // Sessions saved by the timed lessons have no day or goal.
+    day: typeof l.day === 'string' ? l.day : studyDay(l.started),
+    reviewed: isCount(l.reviewed) ? l.reviewed : Object.keys(l.firstTry).length,
+    goal: isCount(l.goal) ? l.goal : DAILY_NEW,
+    bonus: isCount(l.bonus) ? l.bonus : 0,
   }
 }
 
@@ -101,7 +108,22 @@ export function parseProgress(data: unknown): Progress {
           Array.isArray(r) && Number.isInteger(r[0]) && isNumber(r[1]) && (r[2] === 1 || r[2] === 3),
       )
     : []
-  return { version: 2, course, next: d.next, cards, lesson: parseLesson(d.lesson), history, accepted, extra, reviews, model: parseModel(d.model) }
+  const started = isNumber(d.started) ? d.started : null
+  const stories = Array.isArray(d.stories) ? d.stories.filter((s): s is string => typeof s === 'string') : []
+  return {
+    version: 2,
+    course,
+    next: d.next,
+    cards,
+    lesson: parseLesson(d.lesson),
+    history,
+    accepted,
+    extra,
+    reviews,
+    model: parseModel(d.model),
+    started,
+    stories,
+  }
 }
 
 function parseModel(value: unknown): PersonalModel | null {
@@ -160,6 +182,8 @@ export function migrateFromCourse1(progress: Progress, legacy: LegacyRow[]): Pro
     extra,
     reviews,
     model: null,
+    started: progress.started,
+    stories: progress.stories,
   }
   return { ...migrated, next: nextUnlearned(migrated, 0) }
 }

@@ -1,35 +1,39 @@
 import { createEmptyCard, fsrs, Rating, State, type Card, type FSRS } from 'ts-fsrs'
-import { elapsed, LESSON_MS, newClock, ping, type Clock } from './timer'
+import { studyDay } from './day'
+import { elapsed, newClock, ping, type Clock } from './timer'
 
 /**
- * The learning plan for one 30-minute lesson, built on the research summarised in CLAUDE.md:
- * - Each new sentence is shown with its audio first, then tested after about
- *   1 minute and 10 minutes (learning steps), then scheduled by FSRS.
- * - Due reviews come first, the most likely to be forgotten first. New sentences
- *   are mixed in once the lesson is warm, so reviews never squeeze out learning.
- * - New sentences stop 10 minutes before the end, so their 10-minute step fits in
- *   the lesson, and the last minutes go to one more pass over what was learned.
+ * The daily plan, built on the research summarised in CLAUDE.md:
+ * - Each study day has a goal: DAILY_NEW new sentences plus every review that is due.
+ * - A new sentence is heard twice and read with its translation first, then tested after about
+ *   1 minute and 10 minutes, checked again the next day, and then scheduled by FSRS.
+ * - Reviews alternate between listening (hear the sentence, understand it, check) and speaking
+ *   (see the English, say the German aloud, hear it), both graded by the learner.
+ * - Due reviews come first, the most likely to be forgotten first; new sentences are mixed in
+ *   after a short warm-up. On heavy days the new goal shrinks so a day stays under about three hours.
  */
 
-export const NEW_SOFT_CAP = 15
-export const NEW_HARD_CAP = 22
-/** Sentences being learned at once (introduced but not yet graduated). Glossika uses batches of 5. */
+export const DAILY_NEW = 40
+export const MIN_DAILY_NEW = 10
+/** New sentences added when the learner asks for more after the day's goal. */
+export const BONUS_NEW = 10
+/** Sentences being learned at once (introduced but not yet through their same-day steps). */
 export const MAX_OPEN = 6
-export const WARMUP_MS = 5 * 60_000
-export const NEW_CUTOFF_MS = 20 * 60_000
-export const FINAL_MS = 27 * 60_000
+export const WARMUP_REVIEWS = 5
+export const REVIEWS_BETWEEN_NEW = 3
 export const LEARN_AHEAD_MS = 10 * 60_000
 /** First test after the sentence is shown. */
 export const FIRST_TEST_MS = 60_000
-/** Rough time for one review, to judge whether due reviews still fit in the lesson. */
-export const REVIEW_MS = 25_000
-export const REVIEWS_BETWEEN_NEW = 3
-/** Reviews of sentences with an interval of at least this many days alternate with listening. */
-export const DICTATION_AFTER_DAYS = 21
+/** Rough time per review and per new sentence (with its tests), to keep a day within DAY_BUDGET_MS. */
+export const REVIEW_MS = 12_000
+export const NEW_MS = 75_000
+export const DAY_BUDGET_MS = 170 * 60_000
+/** Length of the challenge the home screen counts down. */
+export const CHALLENGE_DAYS = 365
 
 const SETTINGS = {
   request_retention: 0.9,
-  learning_steps: ['1m', '10m'],
+  learning_steps: ['1m', '10m', '1d'],
   relearning_steps: ['10m'],
   enable_fuzz: true,
   enable_short_term: true,
@@ -69,15 +73,23 @@ export interface StoredCard {
 
 export interface Lesson {
   started: number
+  /** The study day this session belongs to (see day.ts). A new day starts a new session. */
+  day: string
   clock: Clock
-  /** Course positions shown for the first time in this lesson, in order. */
+  /** Course positions shown for the first time in this session, in order. */
   introduced: number[]
-  /** First answer per course position in this lesson. */
+  /** First answer per course position in this session. */
   firstTry: Record<string, boolean>
-  /** Extra passes per sentence learned this lesson. The first is the end-of-lesson pass. */
+  /** Kept for saved sessions from the timed lessons; no longer used. */
   passes: Record<string, number>
   /** Reviews since the last new sentence. */
   sinceNew: number
+  /** Answers given in this session. */
+  reviewed: number
+  /** New sentences for this day, fixed when the session starts. */
+  goal: number
+  /** Extra new sentences asked for after the goal was met. */
+  bonus: number
 }
 
 export interface LessonRecord {
@@ -106,7 +118,7 @@ export interface Progress {
   cards: Record<string, StoredCard>
   lesson: Lesson | null
   history: LessonRecord[]
-  /** German answers the learner marked as right, per course position. */
+  /** German answers the learner marked as right, per course position (from the typed lessons). */
   accepted: Record<string, string[]>
   /**
    * Sentences from an earlier course, keyed by negative positions (-1, -2, ...) in `cards`,
@@ -120,6 +132,10 @@ export interface Progress {
   reviews: [number, number, 1 | 3][]
   /** FSRS parameters fitted to this learner's answers, see api/optimize.ts. Null until there is enough data. */
   model: PersonalModel | null
+  /** When the year's challenge started: the first session on this course. */
+  started: number | null
+  /** Listening stories the learner has heard, by id. */
+  stories: string[]
 }
 
 export interface PersonalModel {
@@ -132,14 +148,15 @@ export interface PersonalModel {
   defaultLogLoss: number
 }
 
-/** final: one more pass over today's sentences, which only reschedules a miss. */
-export type Reason = 'learning' | 'review' | 'final'
+export type Reason = 'learning' | 'review'
+/** listen: hear it, understand it, then see it. speak: see the English, say the German, then hear it. */
+export type Mode = 'listen' | 'speak'
 export type Step =
   | { kind: 'intro'; index: number }
-  | { kind: 'test'; index: number; reason: Reason; mode: 'type' | 'listen' }
-  | { kind: 'done'; why: 'time' | 'empty' }
+  | { kind: 'test'; index: number; reason: Reason; mode: Mode }
+  | { kind: 'done'; why: 'goal' | 'empty' }
 
-export const COURSE_VERSION = 2
+export const COURSE_VERSION = 3
 
 export const emptyProgress = (): Progress => ({
   version: 2,
@@ -152,6 +169,8 @@ export const emptyProgress = (): Progress => ({
   extra: {},
   reviews: [],
   model: null,
+  started: null,
+  stories: [],
 })
 
 /** The first course position at or after `from` that has not been learned yet. */
@@ -182,82 +201,119 @@ function fromCard(card: Card, introduced: number): StoredCard {
   }
 }
 
+/** Cards in their same-day steps: new, learning or relearning. The next-day check is a review. */
 const isLearning = (card: StoredCard) => card.state !== State.Review
 
-/** Opens the lesson to study now: an unfinished lesson carries on where it stopped, whatever the day. */
+/** The first checks of a sentence are listening; after that reviews alternate with speaking. */
+export const modeFor = (card: StoredCard): Mode => (card.reps > 3 && card.reps % 2 === 0 ? 'speak' : 'listen')
+
+export function dueReviewCount(progress: Progress, now: number): number {
+  return Object.values(progress.cards).filter((c) => c.state === State.Review && c.due <= now).length
+}
+
+/** New sentences first shown on a study day, across all its sessions. */
+export function introducedOn(progress: Progress, day: string): number {
+  return Object.values(progress.cards).filter((c) => studyDay(c.introduced) === day).length
+}
+
+/** How many new sentences a day can take: DAILY_NEW, fewer when the due reviews alone fill most of the day. */
+export function dailyGoal(dueReviews: number): number {
+  const room = Math.floor((DAY_BUDGET_MS - dueReviews * REVIEW_MS) / NEW_MS)
+  return Math.max(MIN_DAILY_NEW, Math.min(DAILY_NEW, room))
+}
+
+/** Opens today's session: an unfinished session from today carries on, an older one is closed first. */
 export function resumeOrStart(progress: Progress, now: number): Progress {
-  return progress.lesson ? progress : startLesson(progress, now)
+  if (progress.lesson?.day === studyDay(now)) return progress
+  return startLesson(progress.lesson ? endLesson(progress, now) : progress, now)
 }
 
 export function startLesson(progress: Progress, now: number): Progress {
   return {
     ...progress,
-    lesson: { started: now, clock: ping(newClock(), now), introduced: [], firstTry: {}, passes: {}, sinceNew: 0 },
+    started: progress.started ?? now,
+    lesson: {
+      started: now,
+      day: studyDay(now),
+      clock: ping(newClock(), now),
+      introduced: [],
+      firstTry: {},
+      passes: {},
+      sinceNew: 0,
+      reviewed: 0,
+      goal: dailyGoal(dueReviewCount(progress, now)),
+      bonus: 0,
+    },
   }
 }
 
-export function dueReviewCount(progress: Progress, now: number): number {
-  return Object.values(progress.cards).filter((c) => c.state === State.Review && c.due <= now).length
+/** Adds BONUS_NEW new sentences to today's goal. */
+export function addBonus(progress: Progress): Progress {
+  return progress.lesson ? { ...progress, lesson: { ...progress.lesson, bonus: progress.lesson.bonus + BONUS_NEW } } : progress
+}
+
+export interface DayPlan {
+  newToday: number
+  goal: number
+  dueReviews: number
+  /** Sentences still in their same-day steps. */
+  open: number
+}
+
+/** Where today stands: new sentences shown and the goal, reviews still due, and sentences still being learned. */
+export function dayPlan(progress: Progress, now: number): DayPlan {
+  const day = studyDay(now)
+  const lesson = progress.lesson?.day === day ? progress.lesson : null
+  const dueReviews = dueReviewCount(progress, now)
+  return {
+    newToday: introducedOn(progress, day),
+    goal: lesson ? lesson.goal + lesson.bonus : dailyGoal(dueReviews),
+    dueReviews,
+    open: Object.values(progress.cards).filter(isLearning).length,
+  }
+}
+
+/** Day number of the challenge, starting at 1 on the first day of practice. */
+export function challengeDay(progress: Progress, now: number): number {
+  if (progress.started === null) return 1
+  const start = new Date(`${studyDay(progress.started)}T12:00:00`)
+  const today = new Date(`${studyDay(now)}T12:00:00`)
+  return Math.round((today.getTime() - start.getTime()) / 86_400_000) + 1
 }
 
 /** Decides what to study next. Call it after every answer; it never interrupts a card. */
 export function nextStep(progress: Progress, total: number, now: number): Step {
   const lesson = progress.lesson
   if (!lesson) return { kind: 'done', why: 'empty' }
-  const t = elapsed(lesson.clock, now)
-  if (t >= LESSON_MS) return { kind: 'done', why: 'time' }
 
   const entries = Object.entries(progress.cards).map(([key, card]) => ({ index: Number(key), card }))
   const learning = entries.filter((e) => isLearning(e.card)).sort((a, b) => a.card.due - b.card.due)
   const dueLearning = learning.find((e) => e.card.due <= now)
-  if (dueLearning) return { kind: 'test', index: dueLearning.index, reason: 'learning', mode: 'type' }
+  if (dueLearning) return { kind: 'test', index: dueLearning.index, reason: 'learning', mode: 'listen' }
 
   const dueReviews = entries.filter((e) => e.card.state === State.Review && e.card.due <= now)
-  const lessonNew = lesson.introduced.length
   const upcoming = nextUnlearned(progress)
-  const canIntroduce = upcoming < total && learning.length < MAX_OPEN
+  const goal = lesson.goal + lesson.bonus
+  const canIntroduce = upcoming < total && learning.length < MAX_OPEN && introducedOn(progress, lesson.day) < goal
   const intro: Step = { kind: 'intro', index: upcoming }
 
   if (dueReviews.length > 0) {
-    const reviewsFit = dueReviews.length * REVIEW_MS < LESSON_MS - t
-    if (
-      canIntroduce &&
-      reviewsFit &&
-      t >= WARMUP_MS &&
-      t < NEW_CUTOFF_MS &&
-      lessonNew < NEW_SOFT_CAP &&
-      lesson.sinceNew >= REVIEWS_BETWEEN_NEW
-    ) {
-      return intro
-    }
+    if (canIntroduce && lesson.reviewed >= WARMUP_REVIEWS && lesson.sinceNew >= REVIEWS_BETWEEN_NEW) return intro
     // The sentence most likely to be forgotten comes first.
     const date = new Date(now)
     const hardest = dueReviews
       .map((e) => ({ ...e, r: schedulerFor(progress).get_retrievability(toCard(e.card), date, false) }))
       .sort((a, b) => a.r - b.r || a.index - b.index)[0]
-    const listen = hardest.card.scheduled_days >= DICTATION_AFTER_DAYS && hardest.card.reps % 2 === 0
-    return { kind: 'test', index: hardest.index, reason: 'review', mode: listen ? 'listen' : 'type' }
+    return { kind: 'test', index: hardest.index, reason: 'review', mode: modeFor(hardest.card) }
   }
 
-  if (canIntroduce && t < NEW_CUTOFF_MS && lessonNew < NEW_SOFT_CAP) return intro
+  if (canIntroduce) return intro
 
   // Anki's "learn ahead": rather than wait, test a sentence that is due within a few minutes.
   if (learning[0] && learning[0].card.due - now <= LEARN_AHEAD_MS) {
-    return { kind: 'test', index: learning[0].index, reason: 'learning', mode: 'type' }
+    return { kind: 'test', index: learning[0].index, reason: 'learning', mode: 'listen' }
   }
-
-  const learned = lesson.introduced.filter((i) => progress.cards[i]?.state === State.Review)
-  const passes = (i: number) => lesson.passes[i] ?? 0
-  const final = learned.find((i) => passes(i) === 0)
-  if (final !== undefined) return { kind: 'test', index: final, reason: 'final', mode: 'type' }
-
-  // Nothing is waiting: use the time for more new sentences, up to a hard cap that keeps future reviews manageable.
-  if (canIntroduce && t < FINAL_MS && lessonNew < NEW_HARD_CAP) return intro
-  if (learning[0]) return { kind: 'test', index: learning[0].index, reason: 'learning', mode: 'type' }
-  // Still time left: keep going over this lesson's sentences, the least practised first.
-  const extra = [...learned].sort((a, b) => passes(a) - passes(b) || a - b)[0]
-  if (extra !== undefined) return { kind: 'test', index: extra, reason: 'final', mode: 'type' }
-  return { kind: 'done', why: 'empty' }
+  return { kind: 'done', why: upcoming >= total && learning.length === 0 ? 'empty' : 'goal' }
 }
 
 /** Marks the next course sentence as shown. Its first test comes about a minute later. */
@@ -274,30 +330,24 @@ export function introduce(progress: Progress, now: number): Progress {
   }
 }
 
-/** Records an answer. A pass is FSRS "Good", a miss is "Again". The end-of-lesson pass only reschedules a miss. */
+/** Records an answer the learner graded. A pass is FSRS "Good", a miss is "Again". */
 export function recordAnswer(progress: Progress, index: number, pass: boolean, reason: Reason, now: number): Progress {
   const lesson = progress.lesson
   const stored = progress.cards[index]
   if (!lesson || !stored) return progress
 
-  let cards = progress.cards
-  let reviews = progress.reviews
-  if (!(reason === 'final' && pass)) {
-    const { card } = schedulerFor(progress).next(toCard(stored), new Date(now), pass ? Rating.Good : Rating.Again)
-    cards = { ...cards, [index]: fromCard(card, stored.introduced) }
-    reviews = [...reviews, [index, now, pass ? 3 : 1]]
-  }
+  const { card } = schedulerFor(progress).next(toCard(stored), new Date(now), pass ? Rating.Good : Rating.Again)
   const key = String(index)
   return {
     ...progress,
-    cards,
-    reviews,
+    cards: { ...progress.cards, [index]: fromCard(card, stored.introduced) },
+    reviews: [...progress.reviews, [index, now, pass ? 3 : 1]],
     lesson: {
       ...lesson,
       clock: ping(lesson.clock, now),
       firstTry: key in lesson.firstTry ? lesson.firstTry : { ...lesson.firstTry, [key]: pass },
-      passes: reason === 'final' ? { ...lesson.passes, [key]: (lesson.passes[key] ?? 0) + 1 } : lesson.passes,
       sinceNew: reason === 'review' ? lesson.sinceNew + 1 : lesson.sinceNew,
+      reviewed: lesson.reviewed + 1,
     },
   }
 }
@@ -314,7 +364,7 @@ export function summarise(lesson: Lesson, now: number): LessonRecord {
   }
 }
 
-/** Closes the lesson and keeps a short record of it. */
+/** Closes the session and keeps a short record of it. */
 export function endLesson(progress: Progress, now: number): Progress {
   if (!progress.lesson) return progress
   return { ...progress, lesson: null, history: [...progress.history, summarise(progress.lesson, now)].slice(-500) }
