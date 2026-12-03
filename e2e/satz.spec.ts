@@ -1,3 +1,4 @@
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { expect, test, type Page } from '@playwright/test'
 
 // 2026-12-04 18:00 local time.
@@ -27,8 +28,11 @@ const STORIES = {
  * Records what would be read aloud, instead of playing it. The preview server has no API, so the app's
  * stored recordings are routed away (no clips) and a stand-in for Audio "plays" each sentence at once.
  */
-async function fakeVoice(page: Page) {
-  await page.route('**/audio/course-*.json', (route) => route.fulfill({ json: [] }))
+async function fakeVoice(page: Page, phrases: unknown[] = []) {
+  await page.route('**/audio/*.json', (route) => route.fulfill({ json: [] }))
+  // No saved copy on the server unless a test says so; saves are accepted and dropped.
+  await page.route('**/api/progress', (route) => route.fulfill({ status: 204 }))
+  await page.route('**/sentences/phrases.json', (route) => route.fulfill({ json: phrases }))
   await page.route('**/stories/stories.json', (route) => route.fulfill({ json: STORIES }))
   await page.addInitScript(() => {
     const played: string[] = []
@@ -147,6 +151,32 @@ test('a new sentence plays twice, then about a minute later it is checked by lis
   await page.keyboard.press('2')
   await expect(page.getByRole('status')).toContainText('of 40 new')
   expect(problems).toEqual([])
+})
+
+test('an everyday phrase opens the day, with its note, and the course carries on after it', async ({ page }) => {
+  await fakeVoice(page, [['Servus!', 'Hi! / Bye!', 'Informal, with people you say du to.'], ['Passt schon.', "It's fine."]])
+  await page.clock.install({ time: START })
+  await page.goto('/')
+  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await expect(label(page)).toHaveText('New phrase')
+  await expect(german(page)).toHaveText('Servus!')
+  await expect(page.getByText('Informal, with people you say du to.')).toBeVisible()
+  await expect.poll(() => played(page)).toEqual(['Servus!'])
+  await page.keyboard.press('Enter')
+  await expect(label(page)).toHaveText('New sentence')
+  const p = await progress(page)
+  expect(Object.keys(p.cards)).toEqual(['1000000'])
+  expect(p.next).toBe(0)
+})
+
+test('the underlined new word plays on its own', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: "Start today's practice" }).click()
+  const word = german(page).getByRole('button')
+  await expect(word).toBeVisible()
+  const text = (await word.textContent())!
+  await word.click()
+  await expect.poll(async () => (await played(page)).at(-1)).toBe(`${text}.`)
 })
 
 test('a missed sentence comes back within minutes', async ({ page }) => {
@@ -340,7 +370,8 @@ test('progress survives reload, and export then import restores it', async ({ pa
   await (await chooserPromise).setFiles(path)
   await expect(other.getByText('Progress restored')).toBeVisible()
   await expect(other.locator('dd').first()).toHaveText('2')
-  expect(await progress(other)).toEqual(original)
+  // An import is a change on that device, so only its save time differs.
+  expect({ ...(await progress(other)), savedAt: 0 }).toEqual({ ...original, savedAt: 0 })
   await fresh.close()
 })
 
@@ -360,6 +391,42 @@ test('listening stories unlock with progress and play in repeat mode', async ({ 
   await expect(page.getByRole('button', { name: 'Listen' })).toBeVisible()
   await expect.poll(async () => (await progress(page)).stories).toEqual(['s-first'])
   expect(problems).toEqual([])
+})
+
+test('a newer copy on the server replaces the older progress on this device', async ({ page }) => {
+  await fakeVoice(page)
+  await page.clock.install({ time: START })
+  const at = START.getTime()
+  const card = reviewCard(3, at + DAY)
+  const base = { version: 2, course: 3, lesson: null, history: [], accepted: {}, extra: {}, reviews: [], started: at - DAY, stories: [] }
+  await seed(page, { ...base, next: 1, cards: { 0: card }, savedAt: at - 60 * MIN })
+  const remote = { ...base, next: 5, cards: { 0: card, 1: card, 2: card, 3: card, 4: card }, savedAt: at - MIN }
+  await page.route('**/api/progress', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ status: 200, contentType: 'application/gzip', body: gzipSync(JSON.stringify(remote)) })
+      : route.fulfill({ status: 204 }),
+  )
+  await page.goto('/')
+  await expect(page.locator('dd').first()).toHaveText('5')
+  expect(Object.keys((await progress(page)).cards)).toHaveLength(5)
+})
+
+test('leaving the app saves the progress to the server, compressed', async ({ page }) => {
+  await open(page)
+  const saves: Buffer[] = []
+  await page.route('**/api/progress', (route) => {
+    if (route.request().method() === 'PUT') saves.push(route.request().postDataBuffer()!)
+    return route.fulfill({ status: 204 })
+  })
+  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await next(page)
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const cardsIn = (b: Buffer) => Object.keys(JSON.parse(gunzipSync(b).toString('utf8')).cards).length
+  await expect.poll(() => saves.map(cardsIn).at(-1)).toBe(1)
+  expect(JSON.parse(gunzipSync(saves.at(-1)!).toString('utf8')).savedAt).toBeGreaterThan(0)
 })
 
 test('usable at 360px wide in dark mode', async ({ page }) => {

@@ -123,6 +123,7 @@ export function parseProgress(data: unknown): Progress {
     model: parseModel(d.model),
     started,
     stories,
+    savedAt: isNumber(d.savedAt) ? d.savedAt : 0,
   }
 }
 
@@ -184,6 +185,7 @@ export function migrateFromCourse1(progress: Progress, legacy: LegacyRow[]): Pro
     model: null,
     started: progress.started,
     stories: progress.stories,
+    savedAt: progress.savedAt,
   }
   return { ...migrated, next: nextUnlearned(migrated, 0) }
 }

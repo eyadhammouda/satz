@@ -115,17 +115,31 @@ export function loadPhrases(): Promise<number> {
   return phrasesPromise
 }
 
-/** Registers Peter's recordings for a chunk: public/audio/course-NNN.json lists [position, start, end] in its bundle. */
+/**
+ * Registers Peter's recordings for a chunk: public/audio/course-NNN.json lists [position, start, end] of each
+ * sentence in its bundle, and words-NNN.json the same for each sentence's new word said on its own.
+ */
 async function loadClips(chunk: number, sentences: CourseSentence[]) {
-  const bundle = `course-${String(chunk).padStart(3, '0')}`
-  const rows = await getJson<ClipRow[]>(`/audio/${bundle}.json`).catch(() => [])
+  const n = String(chunk).padStart(3, '0')
   const first = sentences[0]?.index ?? 0
-  registerClips(
-    rows.flatMap(([position, start, end]) => {
-      const s = sentences[position - first]
-      return s ? [[s.german, { bundle, start, end }] as const] : []
-    }),
-  )
+  const register = async (bundle: string, text: (s: CourseSentence) => string | null) => {
+    const rows = await getJson<ClipRow[]>(`/audio/${bundle}.json`).catch(() => [])
+    registerClips(
+      rows.flatMap(([position, start, end]) => {
+        const s = sentences[position - first]
+        const t = s && text(s)
+        return t ? [[t, { bundle, start, end }] as const] : []
+      }),
+    )
+  }
+  await Promise.all([register(`course-${n}`, (s) => s.german), register(`words-${n}`, wordText)])
+}
+
+/** The new word as it is written in the sentence, with a full stop: the text of its recording on its own. */
+export function wordText(sentence: Pick<CourseSentence, 'german' | 'newWord'>): string | null {
+  if (!sentence.newWord) return null
+  const word = sentence.german.match(/[A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*/g)?.find((t) => t.toLowerCase() === sentence.newWord)
+  return word ? `${word}.` : null
 }
 
 /** Share of the words in everyday spoken German a learner knows after N sentences: [[sentences, percent], ...]. */

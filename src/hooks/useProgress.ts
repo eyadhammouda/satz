@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { loadIndex, loadLegacyV1, setExtraSentences } from '@/lib/course'
 import { COURSE_VERSION, type Progress } from '@/lib/lesson'
 import { loadProgress, migrateFromCourse1, parseProgress, PROGRESS_KEY, saveProgress } from '@/lib/progress'
+import { newer, pullProgress, pushProgress } from '@/lib/sync'
+
+/** Longest gap between two saves to the server while progress keeps changing. */
+export const PUSH_EVERY_MS = 15 * 60_000
 
 /** Brings progress from an earlier course onto the current one. */
 export async function upgrade(progress: Progress): Promise<Progress> {
@@ -27,11 +31,27 @@ export function useProgress() {
   const [state, setState] = useState<CourseState | null>(null)
   const [failed, setFailed] = useState(false)
 
+  // The server copy: pulled once at start, then pushed when there are changes (see PUSH_EVERY_MS).
+  const [pulled, setPulled] = useState(false)
+  const pushed = useRef({ at: 0, savedAt: 0 })
+  const pushing = useRef(false)
+
   useEffect(() => {
     let cancelled = false
     Promise.all([loadIndex(), upgrade(loadProgress())]).then(
       ([index, progress]) => {
-        if (!cancelled) setState({ progress, total: index.total })
+        if (cancelled) return
+        setState({ progress, total: index.total })
+        // Start at once with this device's copy, then take the server's if it is newer and nothing changed meanwhile.
+        void pullProgress()
+          .then((remote) => (remote ? upgrade(remote) : null))
+          .then((remote) => {
+            if (cancelled) return
+            if (remote) pushed.current = { at: Date.now(), savedAt: remote.savedAt }
+            setState((s) => (s && s.progress.savedAt === progress.savedAt && newer(progress, remote) !== progress ? { ...s, progress: remote! } : s))
+            setPulled(true)
+          })
+          .catch(() => setPulled(true))
       },
       () => {
         if (!cancelled) setFailed(true)
@@ -40,6 +60,40 @@ export function useProgress() {
     return () => {
       cancelled = true
     }
+  }, [])
+
+  const push = useEffectEvent(async (force: boolean) => {
+    const p = state?.progress
+    if (!pulled || !p || pushing.current || p.savedAt <= pushed.current.savedAt) return
+    if (!force && Date.now() - pushed.current.at < PUSH_EVERY_MS) return
+    pushing.current = true
+    const result = await pushProgress(p)
+    pushing.current = false
+    if (result === 'saved') pushed.current = { at: Date.now(), savedAt: p.savedAt }
+    if (result === 'conflict') {
+      // Another device saved later: take its copy.
+      const remote = await pullProgress().then((r) => (r ? upgrade(r) : null)).catch(() => null)
+      if (remote) {
+        pushed.current = { at: Date.now(), savedAt: remote.savedAt }
+        setState((s) => (s ? { ...s, progress: newer(s.progress, remote) } : s))
+      }
+    }
+  })
+
+  const sessionOpen = state?.progress.lesson !== null && state?.progress.lesson !== undefined
+  useEffect(() => {
+    void push(false)
+  }, [state?.progress.savedAt, pulled])
+  // A finished session is saved at once.
+  useEffect(() => {
+    if (!sessionOpen) void push(true)
+  }, [sessionOpen])
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden) void push(true)
+    }
+    document.addEventListener('visibilitychange', onHide)
+    return () => document.removeEventListener('visibilitychange', onHide)
   }, [])
 
   const progress = state?.progress
@@ -63,8 +117,13 @@ export function useProgress() {
     return () => window.removeEventListener('storage', onStorage)
   }, [])
 
+  // Every change is stamped, so the newer copy wins when devices sync.
   const setProgress = (update: Progress | ((p: Progress) => Progress)) =>
-    setState((s) => s && { ...s, progress: typeof update === 'function' ? update(s.progress) : update })
+    setState((s) => {
+      if (!s) return s
+      const next = typeof update === 'function' ? update(s.progress) : update
+      return next === s.progress ? s : { ...s, progress: { ...next, savedAt: Date.now() } }
+    })
 
   return { state, failed, setProgress }
 }

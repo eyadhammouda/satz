@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { useNow } from '@/hooks/useProgress'
 import { useVoice } from '@/hooks/useGermanVoice'
 import { prefetch } from '@/lib/audio'
-import { ensureLoaded, getSentence, loadGlosses, loadPhrases, type CourseSentence, type Gloss } from '@/lib/course'
+import { ensureLoaded, getSentence, loadGlosses, loadPhrases, wordText, type CourseSentence, type Gloss } from '@/lib/course'
 import {
   addBonus,
   BONUS_NEW,
@@ -131,6 +131,11 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
     }
   }, [])
 
+  const playWord = (s: CourseSentence) => {
+    const text = wordText(s)
+    if (text) voice?.speak(text)
+  }
+
   const next = () => {
     if (step?.kind !== 'intro') return
     const index = step.index
@@ -175,6 +180,9 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
       if (key === 'Enter') {
         event.preventDefault()
         next()
+      } else if (key === 'w' || key === 'W') {
+        event.preventDefault()
+        playWord(sentence)
       } else if (key === ' ') {
         event.preventDefault()
         voice?.speak(sentence.german, 2)
@@ -242,13 +250,15 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
           <p className="mt-3 text-[20px] leading-[1.3] text-muted-foreground text-balance">{sentence.english}</p>
           <div className="mt-5 flex items-start gap-2">
             <p lang="de" className="flex-1 text-[32px] leading-[1.2] font-medium tracking-[-0.02em] text-balance">
-              <Highlight text={sentence.german} word={sentence.newWord} />
+              <Highlight text={sentence.german} word={sentence.newWord} onWord={() => playWord(sentence)} />
             </p>
             <ListenButton text={sentence.german} size="icon" className="-mt-0.5 -mr-3" />
           </div>
           {sentence.newWord && glosses[sentence.newWord] && <WordNote gloss={glosses[sentence.newWord]} />}
           {sentence.note && <p className="mt-5 text-[15px] text-muted-foreground">{sentence.note}</p>}
-          <p className="mt-8 text-[15px] text-muted-foreground">Say it aloud twice, the way Peter says it.</p>
+          <p className="mt-8 text-[15px] text-muted-foreground">
+            Say it aloud twice, the way Peter says it.{sentence.newWord && wordText(sentence) ? ' Tap the underlined word to hear it on its own.' : ''}
+          </p>
           <Button ref={primaryRef} size="lg" className="mt-10 self-start" onClick={next}>
             Next
             <Kbd>Enter</Kbd>
@@ -325,8 +335,8 @@ function WordNote({ gloss: [base, form, meaning] }: { gloss: Gloss }) {
   )
 }
 
-/** The sentence with its new word underlined. Matches the word in any case. */
-function Highlight({ text, word }: { text: string; word: string }) {
+/** The sentence with its new word underlined. Matches the word in any case. Tapping the word plays it on its own. */
+function Highlight({ text, word, onWord }: { text: string; word: string; onWord?: () => void }) {
   if (!word) return text
   const parts = text.split(/([A-Za-zÄÖÜäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*)/)
   let done = false
@@ -334,9 +344,15 @@ function Highlight({ text, word }: { text: string; word: string }) {
     if (!done && part.toLowerCase() === word) {
       done = true
       return (
-        <span key={i} className="underline decoration-2 decoration-foreground/40 underline-offset-[6px]">
+        <button
+          key={i}
+          type="button"
+          title="Hear the word on its own (W)"
+          className="cursor-pointer underline decoration-2 decoration-foreground/40 underline-offset-[6px] transition-transform duration-100 ease-out active:scale-[0.97]"
+          onClick={onWord}
+        >
           {part}
-        </span>
+        </button>
       )
     }
     return part

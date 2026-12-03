@@ -142,6 +142,8 @@ export interface Progress {
   started: number | null
   /** Listening stories the learner has heard, by id. */
   stories: string[]
+  /** When this progress last changed, in ms. Sync keeps the newer copy. 0 for progress that never changed. */
+  savedAt: number
 }
 
 export interface PersonalModel {
@@ -177,6 +179,7 @@ export const emptyProgress = (): Progress => ({
   model: null,
   started: null,
   stories: [],
+  savedAt: 0,
 })
 
 /** The first course position at or after `from` that has not been learned yet. */
