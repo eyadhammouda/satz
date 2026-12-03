@@ -2,26 +2,26 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-test-dark.png">
-    <img src="docs/desktop-test-light.png" alt="A review in Safari, marking the one wrong word" width="820">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-review-dark.png">
+    <img src="docs/desktop-review-light.png" alt="A listening review in Safari: after hearing Peter, the sentence and its English, with Didn't know and Knew it" width="820">
   </picture>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-home-dark.png">
-    <img src="docs/desktop-home-light.png" alt="Home in Safari" width="405">
+    <img src="docs/desktop-home-light.png" alt="Home in Safari: day 50 of 365 and today's goal" width="405">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-intro-dark.png">
-    <img src="docs/desktop-intro-light.png" alt="A new sentence, shown with its English and audio" width="405">
+    <img src="docs/desktop-intro-light.png" alt="A new sentence with its Austrian word underlined and its note" width="405">
   </picture>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/phones-dark.png">
-    <img src="docs/phones-light.png" alt="Three iPhones: home, a new sentence, and a review" width="820">
+    <img src="docs/phones-light.png" alt="Three iPhones: home, a speaking review, and the listening stories" width="820">
   </picture>
 </p>
 
