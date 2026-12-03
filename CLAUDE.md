@@ -29,6 +29,7 @@ Based on research into retrieval practice, the production effect, spacing and FS
 - **Personal memory model:** every graded answer is logged in `progress.reviews`; after 200, and then every 300 more and at most weekly (`src/lib/model.ts`), `api/optimize.ts` fits the 21 FSRS parameters, kept only if they predict better than the defaults.
 - **Simulation** (FSRS defaults, 12 s per review, 30 s per new sentence): 40 a day is about 80 minutes a day on average in the first 150 days, rising to about 110 to 130 by day 365, and finishes the course in about 359 days.
 - `src/lib/check.ts` is left from the typed lessons and is not used by the practice flow.
+- **Scheduler version:** the app stays on `ts-fsrs` 5 (FSRS-6, 21 weights) and `@open-spaced-repetition/binding` 0.5 on purpose. ts-fsrs 6 and binding 0.6 move to FSRS-7 (34 weights, a new card format without `elapsed_days`, an async scheduler, Node 24), so `.github/dependabot.yml` ignores them. Moving to FSRS-7 means replaying each card's review history into the new model, not a version bump.
 
 ## Data
 

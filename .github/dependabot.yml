@@ -7,6 +7,13 @@ updates:
     groups:
       dependencies:
         patterns: ["*"]
+    ignore:
+      # ts-fsrs 6 and binding 0.6 move to FSRS-7: a new model (34 weights), a new card format and Node 24.
+      # The app stays on FSRS-6 on purpose; see "Scheduler" in CLAUDE.md.
+      - dependency-name: ts-fsrs
+        versions: [">=6.0.0"]
+      - dependency-name: "@open-spaced-repetition/binding"
+        versions: [">=0.6.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
