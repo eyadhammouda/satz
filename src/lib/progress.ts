@@ -111,6 +111,7 @@ export function parseProgress(data: unknown): Progress {
     : []
   const started = isNumber(d.started) ? d.started : null
   const stories = Array.isArray(d.stories) ? d.stories.filter((s): s is string => typeof s === 'string') : []
+  const talks = Array.isArray(d.talks) ? d.talks.filter((s): s is string => typeof s === 'string') : []
   return {
     version: 2,
     course,
@@ -124,6 +125,7 @@ export function parseProgress(data: unknown): Progress {
     model: parseModel(d.model),
     started,
     stories,
+    talks,
     savedAt: isNumber(d.savedAt) ? d.savedAt : 0,
   }
 }
@@ -196,6 +198,7 @@ export function migrateFromCourse1(progress: Progress, legacy: LegacyRow[]): Pro
     model: null,
     started: progress.started,
     stories: progress.stories,
+    talks: progress.talks,
     savedAt: progress.savedAt,
   }
   return { ...migrated, next: nextUnlearned(migrated, 0) }

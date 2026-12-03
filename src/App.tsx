@@ -60,6 +60,7 @@ export default function App() {
                 onImport={importProgress}
                 onShowProgress={() => setShowProgress(true)}
                 onShowStories={() => setShowStories(true)}
+                onTalkDone={(day) => setProgress((p) => (p.talks.includes(day) ? p : { ...p, talks: [...p.talks, day] }))}
               />
             )}
           </main>

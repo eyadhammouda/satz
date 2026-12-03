@@ -36,6 +36,7 @@ Live at [satz-app.vercel.app](https://satz-app.vercel.app). Private: only the ow
 - **Speaking reviews:** you see the English, say the German aloud, then hear Peter and compare. Reviews alternate between listening and speaking.
 - **Repeats** follow the research on spaced retrieval: a new sentence is checked after about 1 minute, 10 minutes and the next day, then scheduled by [FSRS](https://github.com/open-spaced-repetition/ts-fsrs) over weeks and months. After 200 answers, the official FSRS optimizer fits the timing to your own memory.
 - **Listening stories:** short stories about Peter's life in Linz, written only with words you already know, unlock as the course goes on. Listen, read along, then repeat each sentence after him.
+- **Talking:** from day 30, the home screen gives a daily topic and a prompt to paste into ChatGPT or Claude voice mode for a 5 to 15 minute conversation in German, with the three most useful corrections at the end.
 - **The day's goal** shrinks on heavy days so practice stays under about three hours. "Day 12 of 365" and the share of everyday spoken German you understand show on the home screen.
 
 Progress stays in your browser. Use Export now and then to keep a backup.

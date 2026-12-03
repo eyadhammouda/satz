@@ -15,6 +15,7 @@ Live: https://satz-app.vercel.app (Vercel project `satz`, team `eyadsahers-proje
   - **Words on their own:** tapping the underlined new word, or pressing W, plays Peter saying just that word.
   - **Done:** "Today's goal is done" with the day's numbers. "10 more new sentences" adds `BONUS_NEW` to today's goal.
 - **Listening stories** (`src/screens/Stories.tsx`, data in `src/lib/stories.ts`): short stories about Peter's life in Linz, each unlocked at a course level (sentences learned). "Today's story" is the first unheard unlocked one. Modes: Listen (no text), Read along, Repeat after Peter (a pause after each sentence). Heard ids are saved in `progress.stories`.
+- **Today's conversation** (`src/lib/talk.ts`, a card on Home from day 30): the day's topic, a prompt to copy into ChatGPT or Claude voice mode (the learner's level, Austrian Standard German, the 15 newest words, no corrections until the learner says "Fertig", then the 3 most useful corrections), and Done, saved in `progress.talks`. 5 minutes from day 30, 10 from day 90, 15 from day 180; four stages of topics, each repeating within its stage because retelling builds fluency.
 - **Progress** (`src/screens/Progress.tsx`, numbers from `src/lib/stats.ts`): unchanged.
 - **The clock** (`src/lib/timer.ts`) only measures active minutes for the stats; it no longer ends a session.
 - **Study day** (`src/lib/day.ts`): runs 04:00 to 04:00 local time. A new day closes the old session and opens a new one.
@@ -41,7 +42,7 @@ Based on research into retrieval practice, the production effect, spacing and FS
 - **Coverage:** `public/sentences/coverage.json`, `[[sentences learned, % of spoken German tokens known]]`, from the OpenSubtitles frequency list (names excluded, by dictionary word).
 - **Stories:** `public/stories/stories.json`, `{ bundle, stories: [{ id, level, title, titleEn, sentences: [[german, english, start?, end?]] }] }`. Each story uses only words from course sentences before its level, checked by `~/projects/satz-audio/scripts/check_story.py`.
 - **Migration from course 1:** `public/sentences/legacy-v1.json` and `migrateFromCourse1` in `progress.ts`, unchanged; it lands on the current course.
-- **Progress:** localStorage key `satz.v2` (and the server copy, see `api/progress.ts`), type `Progress` in `lesson.ts`, parsed in `src/lib/progress.ts`. It holds the course version, cards keyed by course position (negative for extras), `next`, today's session (`day`, `goal`, `bonus`, `reviewed`), history, accepted answers, extras, the review log, the model, `started` (the first session of the year) and `stories`. Export and Import write and read this JSON.
+- **Progress:** localStorage key `satz.v2` (and the server copy, see `api/progress.ts`), type `Progress` in `lesson.ts`, parsed in `src/lib/progress.ts`. It holds the course version, cards keyed by course position (negative for extras), `next`, today's session (`day`, `goal`, `bonus`, `reviewed`), history, accepted answers, extras, the review log, the model, `started` (the first session of the year), `stories` and `talks`. Export and Import write and read this JSON.
 - **Licence:** sentences are CC BY 2.0 FR, adapted. Keep the Tatoeba credit in the UI and README, and keep ids and authors in the data.
 
 ## Server (Vercel)
