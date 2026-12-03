@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { useNow, type CourseState } from '@/hooks/useProgress'
 import { coverageAt, loadCoverage, type Coverage } from '@/lib/course'
 import { studyDay } from '@/lib/day'
-import { CHALLENGE_DAYS, challengeDay, DAILY_NEW, dayPlan, emptyProgress, type Progress } from '@/lib/lesson'
+import { CHALLENGE_DAYS, challengeDay, DAILY_NEW, dayPlan, emptyProgress, isPhrase, type Progress } from '@/lib/lesson'
 import { MIN_REVIEWS } from '@/lib/model'
 import { exportProgress, readProgressFile } from '@/lib/progress'
 
@@ -33,7 +33,7 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
 
   const progress = state?.progress ?? emptyProgress()
   const total = state?.total ?? null
-  const learned = Object.keys(progress.cards).length
+  const learned = Object.keys(progress.cards).filter((k) => !isPhrase(Number(k))).length
   const today = studyDay(now)
   const plan = dayPlan(progress, now)
   const day = challengeDay(progress, now)

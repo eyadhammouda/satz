@@ -30,6 +30,12 @@ export const NEW_MS = 75_000
 export const DAY_BUDGET_MS = 170 * 60_000
 /** Length of the challenge the home screen counts down. */
 export const CHALLENGE_DAYS = 365
+/** Everyday phrases live at positions from PHRASE_BASE up. A few come each day, among the new sentences. */
+export const PHRASE_BASE = 1_000_000
+export const PHRASES_PER_DAY = 3
+/** Course sentences between two phrases. */
+export const PHRASE_EVERY = 13
+export const isPhrase = (index: number) => index >= PHRASE_BASE
 
 const SETTINGS = {
   request_retention: 0.9,
@@ -281,8 +287,8 @@ export function challengeDay(progress: Progress, now: number): number {
   return Math.round((today.getTime() - start.getTime()) / 86_400_000) + 1
 }
 
-/** Decides what to study next. Call it after every answer; it never interrupts a card. */
-export function nextStep(progress: Progress, total: number, now: number): Step {
+/** Decides what to study next. Call it after every answer; it never interrupts a card. `phrases` is how many everyday phrases exist. */
+export function nextStep(progress: Progress, total: number, now: number, phrases = 0): Step {
   const lesson = progress.lesson
   if (!lesson) return { kind: 'done', why: 'empty' }
 
@@ -294,8 +300,14 @@ export function nextStep(progress: Progress, total: number, now: number): Step {
   const dueReviews = entries.filter((e) => e.card.state === State.Review && e.card.due <= now)
   const upcoming = nextUnlearned(progress)
   const goal = lesson.goal + lesson.bonus
-  const canIntroduce = upcoming < total && learning.length < MAX_OPEN && introducedOn(progress, lesson.day) < goal
-  const intro: Step = { kind: 'intro', index: upcoming }
+  const newToday = introducedOn(progress, lesson.day)
+  // Phrases are introduced in order, so the next one follows the count of those already learned.
+  const phraseCards = entries.filter((e) => isPhrase(e.index))
+  const phrasesToday = phraseCards.filter((e) => studyDay(e.card.introduced) === lesson.day).length
+  const phraseNext =
+    phraseCards.length < phrases && phrasesToday < PHRASES_PER_DAY && newToday - phrasesToday >= phrasesToday * PHRASE_EVERY
+  const canIntroduce = (phraseNext || upcoming < total) && learning.length < MAX_OPEN && newToday < goal
+  const intro: Step = { kind: 'intro', index: phraseNext ? PHRASE_BASE + phraseCards.length : upcoming }
 
   if (dueReviews.length > 0) {
     if (canIntroduce && lesson.reviewed >= WARMUP_REVIEWS && lesson.sinceNew >= REVIEWS_BETWEEN_NEW) return intro
@@ -316,15 +328,15 @@ export function nextStep(progress: Progress, total: number, now: number): Step {
   return { kind: 'done', why: upcoming >= total && learning.length === 0 ? 'empty' : 'goal' }
 }
 
-/** Marks the next course sentence as shown. Its first test comes about a minute later. */
-export function introduce(progress: Progress, now: number): Progress {
+/** Marks a sentence as shown: the next course sentence, or the phrase given. Its first test comes about a minute later. */
+export function introduce(progress: Progress, now: number, at?: number): Progress {
   const lesson = progress.lesson
   if (!lesson) return progress
-  const index = nextUnlearned(progress)
+  const index = at !== undefined && isPhrase(at) ? at : nextUnlearned(progress)
   const card = fromCard({ ...createEmptyCard(new Date(now)), due: new Date(now + FIRST_TEST_MS) }, now)
   return {
     ...progress,
-    next: nextUnlearned({ ...progress, cards: { ...progress.cards, [index]: card } }, index + 1),
+    next: isPhrase(index) ? progress.next : nextUnlearned({ ...progress, cards: { ...progress.cards, [index]: card } }, index + 1),
     cards: { ...progress.cards, [index]: card },
     lesson: { ...lesson, clock: ping(lesson.clock, now), introduced: [...lesson.introduced, index], sinceNew: 0 },
   }

@@ -4,13 +4,15 @@ import { ListenButton } from '@/components/ListenButton'
 import { Button } from '@/components/ui/button'
 import { useNow } from '@/hooks/useProgress'
 import { useVoice } from '@/hooks/useGermanVoice'
-import { ensureLoaded, getSentence, loadGlosses, type CourseSentence, type Gloss } from '@/lib/course'
+import { prefetch } from '@/lib/audio'
+import { ensureLoaded, getSentence, loadGlosses, loadPhrases, type CourseSentence, type Gloss } from '@/lib/course'
 import {
   addBonus,
   BONUS_NEW,
   dayPlan,
   endLesson,
   introduce,
+  isPhrase,
   nextStep,
   recordAnswer,
   summarise,
@@ -58,16 +60,19 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
 
   // Picks the next card, but only between cards: a card in progress is never interrupted.
   const choose = useEffectEvent(async () => {
+    const phrases = await loadPhrases()
     const current = progress
     const at = Date.now()
-    const next = nextStep(current, total, at)
+    const next = nextStep(current, total, at, phrases)
     if (next.kind === 'done') {
       if (current.lesson) setSummary(summarise(current.lesson, at))
       setStep(next)
       return
     }
     try {
-      await ensureLoaded([next.index, next.index + 1, next.index + 2])
+      const ahead = [next.index, next.index + 1, next.index + 2, current.next, current.next + 1]
+      await ensureLoaded(ahead)
+      prefetch(ahead.flatMap((i) => getSentence(i)?.german ?? []))
       setLoadError(false)
     } catch {
       setLoadError(true)
@@ -128,7 +133,8 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
 
   const next = () => {
     if (step?.kind !== 'intro') return
-    setProgress((p) => introduce(p, Date.now()))
+    const index = step.index
+    setProgress((p) => introduce(p, Date.now(), index))
     advance()
   }
 
@@ -232,7 +238,7 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
         <main className="flex-1" aria-busy />
       ) : step.kind === 'intro' ? (
         <main key={round} className="fade-in flex flex-1 flex-col pt-[12vh]">
-          <p className="text-[13px] text-muted-foreground">New sentence</p>
+          <p className="text-[13px] text-muted-foreground">{isPhrase(step.index) ? 'New phrase' : 'New sentence'}</p>
           <p className="mt-3 text-[20px] leading-[1.3] text-muted-foreground text-balance">{sentence.english}</p>
           <div className="mt-5 flex items-start gap-2">
             <p lang="de" className="flex-1 text-[32px] leading-[1.2] font-medium tracking-[-0.02em] text-balance">
@@ -241,6 +247,7 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
             <ListenButton text={sentence.german} size="icon" className="-mt-0.5 -mr-3" />
           </div>
           {sentence.newWord && glosses[sentence.newWord] && <WordNote gloss={glosses[sentence.newWord]} />}
+          {sentence.note && <p className="mt-5 text-[15px] text-muted-foreground">{sentence.note}</p>}
           <p className="mt-8 text-[15px] text-muted-foreground">Say it aloud twice, the way Peter says it.</p>
           <Button ref={primaryRef} size="lg" className="mt-10 self-start" onClick={next}>
             Next

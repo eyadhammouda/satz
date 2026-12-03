@@ -41,8 +41,8 @@ export async function GET(request: Request): Promise<Response> {
   })
 }
 
-/** Chris, an Austrian German voice from the ElevenLabs voice library. */
-export const AUSTRIAN_VOICE_ID = 'l4QW1L3S9K8vu4mB7I0i'
+/** Peter ("Peter - Confident and Wise"), a speaker from Linz in the ElevenLabs voice library: the voice of every recording. */
+export const AUSTRIAN_VOICE_ID = 'LHOUp1qVxeUvxAUA7vdm'
 
 /** ELEVENLABS_VOICE_ID when set, otherwise the Austrian voice. */
 export const resolveVoiceId = () => process.env.ELEVENLABS_VOICE_ID || AUSTRIAN_VOICE_ID

@@ -1,5 +1,5 @@
 import { registerClips, type ClipRow } from './audio'
-import type { ExtraSentence } from './lesson'
+import { PHRASE_BASE, type ExtraSentence } from './lesson'
 import type { LegacyRow } from './progress'
 
 /** One sentence of the course: the German, its English translation and other German answers that also count. */
@@ -14,6 +14,8 @@ export interface CourseSentence {
   /** The word this sentence introduces, lower case. Empty for sentences from an earlier course. */
   newWord: string
   alternatives: string[]
+  /** For everyday phrases: when and how to use it. */
+  note?: string
 }
 
 export interface CourseIndex {
@@ -71,12 +73,46 @@ function loadChunk(chunk: number, size: number): Promise<CourseSentence[]> {
   return promise
 }
 
-/** Loads every chunk holding these course positions, so getSentence can answer at once. */
+/** Loads every chunk holding these course positions (and the phrases if asked), so getSentence can answer at once. */
 export async function ensureLoaded(indices: Iterable<number>): Promise<void> {
   const { chunk, total } = await loadIndex()
   const needed = new Set<number>()
-  for (const i of indices) if (i >= 0 && i < total) needed.add(Math.floor(i / chunk))
-  await Promise.all([...needed].map((n) => loadChunk(n, chunk)))
+  let phrases = false
+  for (const i of indices) {
+    if (i >= PHRASE_BASE) phrases = true
+    else if (i >= 0 && i < total) needed.add(Math.floor(i / chunk))
+  }
+  await Promise.all([...[...needed].map((n) => loadChunk(n, chunk)), phrases ? loadPhrases() : null])
+}
+
+type RawPhrase = [german: string, english: string, note?: string]
+let phrasesPromise: Promise<number> | undefined
+let phraseList: CourseSentence[] = []
+
+/** Loads the everyday phrases (public/sentences/phrases.json) and their recordings. Resolves to how many there are, 0 if none. */
+export function loadPhrases(): Promise<number> {
+  phrasesPromise ??= getJson<RawPhrase[]>(`${BASE}phrases.json`).then(
+    async (rows) => {
+      phraseList = rows.map(([german, english, note], i) => ({
+        index: PHRASE_BASE + i,
+        tatoebaId: 0,
+        german,
+        english,
+        author: '',
+        newWord: '',
+        alternatives: [],
+        note,
+      }))
+      const clips = await getJson<ClipRow[]>('/audio/phrases-1.json').catch(() => [])
+      registerClips(clips.flatMap(([i, start, end]) => (rows[i] ? [[rows[i][0], { bundle: 'phrases-1', start, end }] as const] : [])))
+      return phraseList.length
+    },
+    () => {
+      phrasesPromise = undefined
+      return 0
+    },
+  )
+  return phrasesPromise
 }
 
 /** Registers Peter's recordings for a chunk: public/audio/course-NNN.json lists [position, start, end] in its bundle. */
@@ -142,6 +178,7 @@ export function setExtraSentences(value: Record<string, ExtraSentence>) {
 
 /** A course sentence that is already loaded, or undefined. Negative positions are kept sentences from an earlier course. */
 export function getSentence(index: number): CourseSentence | undefined {
+  if (index >= PHRASE_BASE) return phraseList[index - PHRASE_BASE]
   if (index < 0) {
     const e = extras[index]
     return e && { index, tatoebaId: e.tatoebaId, german: e.german, english: e.english, author: '', newWord: '', alternatives: e.alternatives }

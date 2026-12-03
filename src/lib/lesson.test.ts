@@ -9,7 +9,10 @@ import {
   dayPlan,
   emptyProgress,
   introduce,
+  isPhrase,
   MAX_OPEN,
+  PHRASE_BASE,
+  PHRASES_PER_DAY,
   MIN_DAILY_NEW,
   modeFor,
   nextStep,
@@ -29,16 +32,16 @@ const DAY = 86_400_000
 const START = new Date(2026, 11, 4, 18, 0).getTime()
 
 /** Answers whatever comes next until the day is done, with `pass` deciding each answer. */
-function run(progress: Progress, start: number, pass: (step: Step) => boolean = () => true, limit = 2000) {
+function run(progress: Progress, start: number, pass: (step: Step) => boolean = () => true, limit = 2000, phrases = 0) {
   let p = progress
   let now = start
   const steps: Step[] = []
   for (let i = 0; i < limit; i++) {
-    const step = nextStep(p, TOTAL, now)
+    const step = nextStep(p, TOTAL, now, phrases)
     steps.push(step)
     if (step.kind === 'done') break
     now += 15_000
-    p = step.kind === 'intro' ? introduce(p, now) : recordAnswer(p, step.index, pass(step), step.reason, now)
+    p = step.kind === 'intro' ? introduce(p, now, step.index) : recordAnswer(p, step.index, pass(step), step.reason, now)
   }
   return { p, now, steps }
 }
@@ -121,6 +124,23 @@ describe('the daily goal', () => {
   it('ends when every sentence is learned and nothing is waiting', () => {
     const p = startLesson({ ...emptyProgress(), next: TOTAL }, START)
     expect(nextStep(p, TOTAL, START)).toEqual({ kind: 'done', why: 'empty' })
+  })
+})
+
+describe('everyday phrases', () => {
+  it('opens each day with a phrase and spreads a few through the new sentences', () => {
+    const { p, steps } = run(startLesson(emptyProgress(), START), START, () => true, 2000, 10)
+    const introduced = steps.filter((s) => s.kind === 'intro').map((s) => (s.kind === 'intro' ? s.index : -1))
+    expect(introduced).toHaveLength(DAILY_NEW)
+    expect(isPhrase(introduced[0])).toBe(true)
+    expect(introduced.filter(isPhrase)).toEqual([PHRASE_BASE, PHRASE_BASE + 1, PHRASE_BASE + 2].slice(0, PHRASES_PER_DAY))
+    // The course carries on where it was: phrases do not use up course positions.
+    expect(p.next).toBe(DAILY_NEW - PHRASES_PER_DAY)
+  })
+
+  it('stops adding phrases when they run out', () => {
+    const { steps } = run(startLesson(emptyProgress(), START), START, () => true, 2000, 1)
+    expect(steps.filter((s) => s.kind === 'intro' && isPhrase(s.index))).toHaveLength(1)
   })
 })
 
