@@ -1,4 +1,5 @@
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { clipFor, clipUrl } from '@/lib/audio'
 
 function findGermanVoice(): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null
@@ -26,6 +27,8 @@ export interface Voice {
   speak: (text: string, times?: number) => void
   /** The text being read aloud, or null. */
   playing: string | null
+  /** Stops whatever is playing, and any repeat still waiting. */
+  stop: () => void
 }
 
 /** One voice for the whole app, so only one sentence plays at a time. */
@@ -96,24 +99,30 @@ export function useGermanVoice(): Voice | null {
 
   const play = useCallback(
     function playOnce(text: string, request: number, times: number) {
-      if (!serverAvailable) {
+      // Peter's stored recording first, then the live voice, then the browser's.
+      const clip = clipFor(text)
+      if (!clip && !serverAvailable) {
         speakWithBrowser(text, request, times)
         return
       }
-      const audio = new Audio(speechUrl(text))
-      audioRef.current = audio
-      const fallBack = () => {
+      const source = clip ? clipUrl(clip).catch(() => speechUrl(text)) : Promise.resolve(speechUrl(text))
+      void source.then((src) => {
         if (requestRef.current !== request) return
-        setServerAvailable(false)
-        speakWithBrowser(text, request, times)
-      }
-      const again = times > 1 ? () => playOnce(text, request, times - 1) : undefined
-      audio.addEventListener('ended', () => finish(request, again), { once: true })
-      audio.addEventListener('error', fallBack, { once: true })
-      audio.play().catch((error: unknown) => {
-        // A blocked autoplay is not a missing voice. Anything else falls back.
-        if (error instanceof DOMException && error.name === 'NotAllowedError') finish(request)
-        else fallBack()
+        const audio = new Audio(src)
+        audioRef.current = audio
+        const fallBack = () => {
+          if (requestRef.current !== request) return
+          if (!clip) setServerAvailable(false)
+          speakWithBrowser(text, request, times)
+        }
+        const again = times > 1 ? () => playOnce(text, request, times - 1) : undefined
+        audio.addEventListener('ended', () => finish(request, again), { once: true })
+        audio.addEventListener('error', fallBack, { once: true })
+        audio.play().catch((error: unknown) => {
+          // A blocked autoplay is not a missing voice. Anything else falls back.
+          if (error instanceof DOMException && error.name === 'NotAllowedError') finish(request)
+          else fallBack()
+        })
       })
     },
     [serverAvailable, speakWithBrowser, finish],
@@ -133,6 +142,16 @@ export function useGermanVoice(): Voice | null {
     [play],
   )
 
+  const stop = useCallback(() => {
+    requestRef.current++
+    if (repeatRef.current) clearTimeout(repeatRef.current)
+    repeatRef.current = null
+    audioRef.current?.pause()
+    audioRef.current = null
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+    setPlaying(null)
+  }, [])
+
   const canSpeak = serverAvailable || browserVoice !== null
-  return useMemo(() => (canSpeak ? { speak, playing } : null), [canSpeak, speak, playing])
+  return useMemo(() => (canSpeak ? { speak, playing, stop } : null), [canSpeak, speak, playing, stop])
 }

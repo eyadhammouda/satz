@@ -7,6 +7,8 @@ import { loadProgress, migrateFromCourse1, parseProgress, PROGRESS_KEY, saveProg
 export async function upgrade(progress: Progress): Promise<Progress> {
   if (progress.course === COURSE_VERSION) return progress
   if (progress.course === 1) return migrateFromCourse1(progress, await loadLegacyV1())
+  // Course 3 keeps course 2's sentences in the same order, in Austrian Standard German, so every card stays put.
+  if (progress.course === 2) return { ...progress, course: COURSE_VERSION }
   throw new Error(`Unknown course ${progress.course}`)
 }
 

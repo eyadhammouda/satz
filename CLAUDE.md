@@ -1,55 +1,52 @@
 # Satz
 
-A private, single-user web app that teaches German through sentences in 30-minute lessons. The owner opens it, presses "Start today's lesson" and studies. The app chooses every sentence; the learner adds nothing.
+A private, single-user web app that teaches Austrian Standard German through sentences, on a one-year plan: day 1 is the first session, and the home screen counts "Day X of 365". The owner opens it, presses "Start today's practice" and studies. The app chooses every sentence; the learner adds nothing. Every sentence is written as it is written in Austria and read aloud by Peter (ElevenLabs library voice "Peter - Confident and Wise", a speaker from Linz), so what you read is what you hear. No dialect: the owner decided against it.
 
 Live: https://satz-app.vercel.app (Vercel project `satz`, team `eyadsahers-projects`). Repo: https://github.com/eyadhammouda/satz (public).
 
 ## How it behaves
 
-- **Progress** (`src/screens/Progress.tsx`, numbers from `src/lib/stats.ts`): words learned, share remembered now (FSRS retrievability), days in a row, minutes over 14 days, memory strength bands, reviews coming up, first-try accuracy, and the memory model's status. Opened from "See progress" on Home.
-- **Home** (`src/screens/Home.tsx`): one button. It reads "Start today's lesson", or "Continue lesson, mm:ss left" when a lesson is unfinished. Also shows stats (learned, new today, minutes today), Export, Import, Sign out, and the Tatoeba credit.
-- **Lesson** (`src/screens/Lesson.tsx`): a full-screen loop with a 30-minute bar and countdown.
-  - **New sentence card:** English, German with its new word underlined, a dictionary note for that word (base form with der/die/das, form, meaning), and audio played twice a second apart. The learner says it aloud twice, then Enter.
-  - **Test card:** English shown. The learner types the German, Enter checks it.
-  - **After checking:** the correct sentence is shown with a word diff and played aloud, with a prompt to say it once more. Enter continues. "I was right" (2) accepts the typed answer for good; "I guessed" (1) fails a lucky pass.
-  - **Listen variant:** mature reviews (interval of 21 days or more) alternate with dictation, where the learner types what they hear.
-- **The lesson clock** (`src/lib/timer.ts`, `LESSON_MS` = 30 minutes) counts active study only. Every key press or tap pings the clock. Gaps longer than 2 minutes, hidden tabs and closing the lesson do not count. When time is up, the current card finishes and the summary shows. An unfinished lesson always carries on with the time it has left, even on a later day. Several lessons a day are fine.
-- **Study day** (`src/lib/day.ts`): runs 04:00 to 04:00 local time.
+- **Home** (`src/screens/Home.tsx`): "Day X of 365", today's goal ("Today: 40 new sentences and N reviews", progress, or done), "Start today's practice" (or Continue, or "Practise more" once done), "Listening stories", stats (sentences learned, % of everyday spoken German understood from `public/sentences/coverage.json`, minutes today), the finish date at 40 a day, the memory model line, See progress, Export, Import, Sign out, and the credits.
+- **Practice** (`src/screens/Lesson.tsx`): one session per study day. The header shows "N of goal new · M reviews".
+  - **New sentence:** English, German with its new word underlined, a dictionary note, Peter twice a second apart. The learner says it aloud twice, then Next (Enter).
+  - **Listen:** audio only. Show (Space) reveals the German and English; Missed (1) or Got it (2, Enter); say it once more.
+  - **Speak:** the English only. "Hear Peter" (Space) plays and shows the German; Missed or Got it.
+  - **Done:** "Today's goal is done" with the day's numbers. "10 more new sentences" adds `BONUS_NEW` to today's goal.
+- **Listening stories** (`src/screens/Stories.tsx`, data in `src/lib/stories.ts`): short stories about Peter's life in Linz, each unlocked at a course level (sentences learned). "Today's story" is the first unheard unlocked one. Modes: Listen (no text), Read along, Repeat after Peter (a pause after each sentence). Heard ids are saved in `progress.stories`.
+- **Progress** (`src/screens/Progress.tsx`, numbers from `src/lib/stats.ts`): unchanged.
+- **The clock** (`src/lib/timer.ts`) only measures active minutes for the stats; it no longer ends a session.
+- **Study day** (`src/lib/day.ts`): runs 04:00 to 04:00 local time. A new day closes the old session and opens a new one.
 
 ## Learning method (`src/lib/lesson.ts`, see `nextStep`)
 
-Based on research into the testing effect, the production effect, spacing, and FSRS benchmarks. Constants are at the top of the file.
-- New sentences are shown before testing, never guessed. Their FSRS learning steps are 1m then 10m, and relearning is 10m. At most 6 are being learned at once.
-- Due learning cards always come first. Due reviews are ordered by lowest FSRS retrievability.
-- New cards start after a 5-minute warm-up when reviews are due, then follow every 3 reviews. They stop at 20 minutes (so the 10-minute step fits), or earlier if due reviews would not fit in the remaining time, so backlogs clear first. The soft cap is 15 new per lesson, the hard cap 22.
-- The last minutes give each sentence learned this lesson a "final" pass, which only reschedules a miss. With nothing left to do, more final passes follow.
-- Grading is binary: pass is FSRS Good, miss is Again. The scheduler is `ts-fsrs` with retention 0.9 and fuzz on.
-- Checking (`src/lib/check.ts`, `checkAnswer`):
-  - **exact:** matches after normalisation.
-  - **close:** differs only in case, ae/oe/ue/ss for umlauts, or commas. Counts as a pass.
-  - **wrong:** anything else. Answers are checked against the sentence, its Tatoeba alternatives, and answers the learner accepted.
-- **Personal memory model:** every graded answer is logged in `progress.reviews` ([position, time, 1 or 3]). Once there are 200, and then every 300 more and at most weekly (`src/lib/model.ts`), the app posts them to `api/optimize.ts`, which fits the 21 FSRS parameters with the official FSRS optimizer (`@open-spaced-repetition/binding`, Rust, about half a second). The fit is kept in `progress.model` only if it predicts the learner's answers better than the defaults (lower log loss), and `schedulerFor(progress)` uses it for all scheduling.
-- A one-year simulation at 25 to 35 seconds per card gives about 15 new sentences on day 1, and about 1,500 to 2,000 sentences (the same number of new words) after a year, with no backlog.
+Based on research into retrieval practice, the production effect, spacing and FSRS benchmarks. Constants are at the top of the file.
+- **Daily goal:** `DAILY_NEW` (40) new sentences plus every due review, fixed when the session starts. `dailyGoal` lowers it when the due reviews alone would push the day past `DAY_BUDGET_MS` (170 minutes at 12 s per review and 75 s per new sentence), never below `MIN_DAILY_NEW`.
+- **New sentences** are shown before they are tested, never guessed. Learning steps 1m, 10m and 1d (the next-day check), relearning 10m. At most `MAX_OPEN` (6) in their same-day steps at once.
+- **Order:** due learning cards first, then due reviews by lowest FSRS retrievability, with new sentences mixed in after `WARMUP_REVIEWS` (5), one per `REVIEWS_BETWEEN_NEW` (3). Learn ahead up to 10 minutes rather than wait.
+- **Review modes** (`modeFor`): listening for the first checks (reps up to 3), then speaking and listening alternate. Grading is the learner's own and binary: pass is FSRS Good, miss is Again. Scheduler `ts-fsrs`, retention 0.9, fuzz on.
+- **Personal memory model:** every graded answer is logged in `progress.reviews`; after 200, and then every 300 more and at most weekly (`src/lib/model.ts`), `api/optimize.ts` fits the 21 FSRS parameters, kept only if they predict better than the defaults.
+- **Simulation** (FSRS defaults, 12 s per review, 30 s per new sentence): 40 a day is about 80 minutes a day on average in the first 150 days, rising to about 110 to 130 by day 365, and finishes the course in about 359 days.
+- `src/lib/check.ts` is left from the typed lessons and is not used by the practice flow.
 
 ## Data
 
-- **Course (version 2):** `public/sentences/NNN.json`, chunks of 500, plus `index.json` (`version`, `total`, `chunk`). Each row is `[tatoebaId, german, english, author, newWord, alternatives?]`. `src/lib/course.ts` lazy-loads chunks. Built by `scripts/build-sentences.py` from Tatoeba exports:
-  - Filters: native German authors only, 3 to 10 words, no names (the Tom/Maria sentences), no dark topics, no rare words, common volunteer mistakes ("dass ist").
-  - English: prefers translations by native English speakers, avoiding archaic words.
-  - Order ("i+1"): each sentence adds exactly one unknown word, the most frequent available first (hermitdave FrequencyWords), with near-identical neighbours kept apart. About 14,000 sentences, each teaching one word.
-  - Changing the order is a new course version: bump `VERSION` in the script and `COURSE_VERSION` in `lesson.ts`, and add a migration like `migrateFromCourse1`.
-- **Word notes:** `public/sentences/glosses.json`, `{ newWord: [base form with article, form, meaning] }`, built by `scripts/build-glosses.py` from English Wiktionary via kaikki.org (CC BY-SA 4.0). Covers about 91% of new words; a small hand list fixes the commonest words, where Wiktionary's first sense is a grammar note.
-- **Migration from course 1** (the earlier difficulty-ordered course): `public/sentences/legacy-v1.json` maps each course 1 position to its new position, or -1 with the sentence text. `migrateFromCourse1` in `progress.ts` keeps every learned card and its schedule: at the new position if the sentence exists there, otherwise as an "extra" at a negative position (stored in `progress.extra`, served by `getSentence`). An open lesson keeps its clock. It runs on load (`useProgress`) and on Import.
-- **Progress:** localStorage key `satz.v2`, type `Progress` in `lesson.ts`, parsed and validated in `src/lib/progress.ts`. It holds the course version, cards keyed by course position (negative for extras), `next` (positions already in `cards` are skipped), the open lesson, history, accepted answers, extras and the review log. Export/Import write and read this JSON.
-- **Licence:** sentences are CC BY 2.0 FR. Keep the Tatoeba credit in the UI and README, and keep ids and authors in the data.
+- **Course (version 3):** `public/sentences/NNN.json`, chunks of 500, plus `index.json`. Each row is `[tatoebaId, german, english, author, newWord, alternatives?]`. Course 3 keeps course 2's sentences in the same order, so saved progress keeps its positions (`upgrade` in `useProgress.ts` turns 2 into 3), adapted to Austrian Standard German: Germany-only words replaced (Tüte Sackerl, Tomate Paradeiser, Januar Jänner, Treppe Stiege, Stuhl Sessel, Junge Bub, gucken schauen, Plätzchen Kekse), the Austrian perfect (ist gesessen), typos and three nonsense rows fixed, new words that were fragments of names fixed, dashes removed. It is built outside the repo by `~/projects/satz-audio/scripts/build_v3.py` into `course-v3.jsonl` and exported to `public/sentences/`. Course 2 itself came from `scripts/build-sentences.py` (Tatoeba, native authors, one new word per sentence by frequency). Changing the order is a new course version and needs a migration.
+- **Audio:** every course sentence was recorded once on 2026-12-03 (ElevenLabs `eleven_v4`, voice `LHOUp1qVxeUvxAUA7vdm`, Creator plan, so commercial use is allowed). The masters (MP3, 128 kbps) are in `~/projects/satz-audio/masters`. `scripts/bundle.py` there packs them without re-encoding into bundles (one MP3 per 500 sentences, `stories-1` for the stories), uploaded as assets of the GitHub release `audio-1` of this repo. `public/audio/course-NNN.json` lists `[position, start, end]` byte ranges. `src/lib/audio.ts` fetches a clip's range through `/api/audio` and keeps it on the device (Cache Storage). Fallbacks: `/api/speak`, then the browser voice. The ElevenLabs plan ended on 2026-12-05 and the free plan cannot use library voices through the API, so new audio needs a paid month.
+- **Word notes:** `public/sentences/glosses.json`, `{ newWord: [base form with article, form, meaning] }`, from English Wiktionary via kaikki.org (CC BY-SA 4.0) by `scripts/build-glosses.py`, plus hand-written notes for the Austrian words.
+- **Coverage:** `public/sentences/coverage.json`, `[[sentences learned, % of spoken German tokens known]]`, from the OpenSubtitles frequency list (names excluded, by dictionary word).
+- **Stories:** `public/stories/stories.json`, `{ bundle, stories: [{ id, level, title, titleEn, sentences: [[german, english, start?, end?]] }] }`. Each story uses only words from course sentences before its level, checked by `~/projects/satz-audio/scripts/check_story.py`.
+- **Migration from course 1:** `public/sentences/legacy-v1.json` and `migrateFromCourse1` in `progress.ts`, unchanged; it lands on the current course.
+- **Progress:** localStorage key `satz.v2`, type `Progress` in `lesson.ts`, parsed in `src/lib/progress.ts`. It holds the course version, cards keyed by course position (negative for extras), `next`, today's session (`day`, `goal`, `bonus`, `reviewed`), history, accepted answers, extras, the review log, the model, `started` (the first session of the year) and `stories`. Export and Import write and read this JSON.
+- **Licence:** sentences are CC BY 2.0 FR, adapted. Keep the Tatoeba credit in the UI and README, and keep ids and authors in the data.
 
 ## Server (Vercel)
 
 - `middleware.ts` locks everything behind a signed session cookie. Only `/login`, the icons and `/api/auth/*` are public.
 - `api/auth/*` is Google OAuth with PKCE, state and nonce, using `jose` (HS256 session, 60 days). Only `ALLOWED_EMAIL` gets in.
+- `api/audio.ts` serves one byte range of an audio bundle from the release (session required, a Range of at most 2 MB, and only a partial 206 answer is passed on). The CSP allows `media-src blob:` for the clips.
 - `api/optimize.ts` fits FSRS parameters to the posted review log (session required, 200 to 100,000 reviews).
-- `api/speak.ts` is ElevenLabs text to speech. It uses model `eleven_v4`, the Austrian voice "Chris" by default (`ELEVENLABS_VOICE_ID` to override), and caches each sentence for a year. The browser voice is the fallback (`src/hooks/useGermanVoice.ts`).
-- Environment variables (production): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAIL`, `SESSION_SECRET`, `ELEVENLABS_API_KEY`. None are in the repo; never commit secrets or the owner's email.
+- `api/speak.ts` is the old live ElevenLabs voice, now only a fallback.
+- Environment variables (production): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAIL`, `SESSION_SECRET`, `ELEVENLABS_API_KEY`. None are in the repo; never commit secrets or the owner's email. The ElevenLabs key is also in 1Password (`op://Employee/ElevenLabs-Satz/credential`, used through `~/.config/op-secrets/elevenlabs.env`).
 
 ## Stack and commands
 

@@ -1,4 +1,5 @@
-import type { ExtraSentence } from './lesson'
+import { registerClips, type ClipRow } from './audio'
+import { PHRASE_BASE, type ExtraSentence } from './lesson'
 import type { LegacyRow } from './progress'
 
 /** One sentence of the course: the German, its English translation and other German answers that also count. */
@@ -13,6 +14,8 @@ export interface CourseSentence {
   /** The word this sentence introduces, lower case. Empty for sentences from an earlier course. */
   newWord: string
   alternatives: string[]
+  /** For everyday phrases: when and how to use it. */
+  note?: string
 }
 
 export interface CourseIndex {
@@ -57,6 +60,7 @@ function loadChunk(chunk: number, size: number): Promise<CourseSentence[]> {
           alternatives: alternatives ?? [],
         }))
         loaded.set(chunk, sentences)
+        void loadClips(chunk, sentences)
         return sentences
       },
       (error: unknown) => {
@@ -69,12 +73,81 @@ function loadChunk(chunk: number, size: number): Promise<CourseSentence[]> {
   return promise
 }
 
-/** Loads every chunk holding these course positions, so getSentence can answer at once. */
+/** Loads every chunk holding these course positions (and the phrases if asked), so getSentence can answer at once. */
 export async function ensureLoaded(indices: Iterable<number>): Promise<void> {
   const { chunk, total } = await loadIndex()
   const needed = new Set<number>()
-  for (const i of indices) if (i >= 0 && i < total) needed.add(Math.floor(i / chunk))
-  await Promise.all([...needed].map((n) => loadChunk(n, chunk)))
+  let phrases = false
+  for (const i of indices) {
+    if (i >= PHRASE_BASE) phrases = true
+    else if (i >= 0 && i < total) needed.add(Math.floor(i / chunk))
+  }
+  await Promise.all([...[...needed].map((n) => loadChunk(n, chunk)), phrases ? loadPhrases() : null])
+}
+
+type RawPhrase = [german: string, english: string, note?: string]
+let phrasesPromise: Promise<number> | undefined
+let phraseList: CourseSentence[] = []
+
+/** Loads the everyday phrases (public/sentences/phrases.json) and their recordings. Resolves to how many there are, 0 if none. */
+export function loadPhrases(): Promise<number> {
+  phrasesPromise ??= getJson<RawPhrase[]>(`${BASE}phrases.json`).then(
+    async (rows) => {
+      phraseList = rows.map(([german, english, note], i) => ({
+        index: PHRASE_BASE + i,
+        tatoebaId: 0,
+        german,
+        english,
+        author: '',
+        newWord: '',
+        alternatives: [],
+        note,
+      }))
+      const clips = await getJson<ClipRow[]>('/audio/phrases-1.json').catch(() => [])
+      registerClips(clips.flatMap(([i, start, end]) => (rows[i] ? [[rows[i][0], { bundle: 'phrases-1', start, end }] as const] : [])))
+      return phraseList.length
+    },
+    () => {
+      phrasesPromise = undefined
+      return 0
+    },
+  )
+  return phrasesPromise
+}
+
+/** Registers Peter's recordings for a chunk: public/audio/course-NNN.json lists [position, start, end] in its bundle. */
+async function loadClips(chunk: number, sentences: CourseSentence[]) {
+  const bundle = `course-${String(chunk).padStart(3, '0')}`
+  const rows = await getJson<ClipRow[]>(`/audio/${bundle}.json`).catch(() => [])
+  const first = sentences[0]?.index ?? 0
+  registerClips(
+    rows.flatMap(([position, start, end]) => {
+      const s = sentences[position - first]
+      return s ? [[s.german, { bundle, start, end }] as const] : []
+    }),
+  )
+}
+
+/** Share of the words in everyday spoken German a learner knows after N sentences: [[sentences, percent], ...]. */
+export type Coverage = [sentences: number, percent: number][]
+
+let coveragePromise: Promise<Coverage> | undefined
+
+/** The coverage table from public/sentences/coverage.json, loaded once. Empty if it cannot be loaded. */
+export function loadCoverage(): Promise<Coverage> {
+  coveragePromise ??= getJson<Coverage>(`${BASE}coverage.json`).catch(() => {
+    coveragePromise = undefined
+    return []
+  })
+  return coveragePromise
+}
+
+/** Whole percent of spoken German understood after `learned` sentences, or null without a table. */
+export function coverageAt(table: Coverage, learned: number): number | null {
+  if (table.length === 0) return null
+  let best = table[0]
+  for (const row of table) if (row[0] <= learned) best = row
+  return Math.round(best[1])
 }
 
 /** A short dictionary note for a new word: [base form with article, what this form is, meaning]. */
@@ -105,6 +178,7 @@ export function setExtraSentences(value: Record<string, ExtraSentence>) {
 
 /** A course sentence that is already loaded, or undefined. Negative positions are kept sentences from an earlier course. */
 export function getSentence(index: number): CourseSentence | undefined {
+  if (index >= PHRASE_BASE) return phraseList[index - PHRASE_BASE]
   if (index < 0) {
     const e = extras[index]
     return e && { index, tatoebaId: e.tatoebaId, german: e.german, english: e.english, author: '', newWord: '', alternatives: e.alternatives }

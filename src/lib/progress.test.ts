@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emptyProgress, endLesson, introduce, recordAnswer, startLesson, type Progress } from './lesson'
+import { COURSE_VERSION, emptyProgress, endLesson, introduce, recordAnswer, startLesson, type Progress } from './lesson'
 import { migrateFromCourse1, parseProgress, type LegacyRow } from './progress'
 
 describe('progress storage', () => {
@@ -51,7 +51,7 @@ describe('moving from course 1', () => {
   it('keeps every learned sentence and its schedule', () => {
     const old = course1()
     const p = migrateFromCourse1(old, legacy)
-    expect(p.course).toBe(2)
+    expect(p.course).toBe(COURSE_VERSION)
     expect(Object.keys(p.cards).map(Number).sort((a, b) => a - b)).toEqual([-2, -1, 4, 10])
     expect(p.cards[10]).toEqual(old.cards[0])
     expect(p.cards[4]).toEqual(old.cards[2])

@@ -1,12 +1,12 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useNow, type CourseState } from '@/hooks/useProgress'
+import { coverageAt, loadCoverage, type Coverage } from '@/lib/course'
 import { studyDay } from '@/lib/day'
-import { dueReviewCount, emptyProgress, type Progress } from '@/lib/lesson'
+import { CHALLENGE_DAYS, challengeDay, DAILY_NEW, dayPlan, emptyProgress, isPhrase, type Progress } from '@/lib/lesson'
 import { MIN_REVIEWS } from '@/lib/model'
 import { exportProgress, readProgressFile } from '@/lib/progress'
-import { elapsed, formatClock, LESSON_MS } from '@/lib/timer'
 
 interface Props {
   state: CourseState | null
@@ -14,27 +14,40 @@ interface Props {
   onStart: () => void
   onImport: (progress: Progress) => Promise<void>
   onShowProgress: () => void
+  onShowStories: () => void
 }
 
-export default function Home({ state, failed, onStart, onImport, onShowProgress }: Props) {
+export default function Home({ state, failed, onStart, onImport, onShowProgress, onShowStories }: Props) {
   const now = useNow(30_000)
   const fileRef = useRef<HTMLInputElement>(null)
+  const [coverage, setCoverage] = useState<Coverage>([])
+  useEffect(() => {
+    let cancelled = false
+    void loadCoverage().then((c) => {
+      if (!cancelled) setCoverage(c)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const progress = state?.progress ?? emptyProgress()
   const total = state?.total ?? null
-  const due = dueReviewCount(progress, now)
-  const learned = Object.keys(progress.cards).length
+  const learned = Object.keys(progress.cards).filter((k) => !isPhrase(Number(k))).length
   const today = studyDay(now)
-  // Today's finished lessons, plus the one still open.
+  const plan = dayPlan(progress, now)
+  const day = challengeDay(progress, now)
+  const openToday = progress.lesson?.day === today
+  const goalMet = plan.newToday >= plan.goal && plan.dueReviews === 0
+  const finished = total !== null && progress.next >= total && plan.dueReviews === 0
   const todays = [
     ...progress.history,
-    ...(progress.lesson ? [{ started: progress.lesson.started, activeMs: progress.lesson.clock.activeMs, introduced: progress.lesson.introduced.length }] : []),
+    ...(progress.lesson ? [{ started: progress.lesson.started, activeMs: progress.lesson.clock.activeMs }] : []),
   ].filter((h) => studyDay(h.started) === today)
   const minutesToday = Math.round(todays.reduce((sum, h) => sum + h.activeMs, 0) / 60_000)
-  const learnedToday = todays.reduce((sum, h) => sum + h.introduced, 0)
-  // An unfinished lesson carries on, whatever the day.
-  const open = progress.lesson
-  const left = open ? Math.max(0, LESSON_MS - elapsed(open.clock, now)) : 0
-  const finished = total !== null && progress.next >= total && due === 0
+  const understood = coverageAt(coverage, learned)
+  const remaining = total === null ? 0 : Math.max(0, total - learned)
+  const finishOn = new Date(now + Math.ceil(remaining / DAILY_NEW) * 86_400_000)
 
   const importFile = async (file: File) => {
     try {
@@ -46,19 +59,27 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress 
   }
 
   return (
-    <section className="flex flex-1 flex-col items-center pt-[12vh] text-center">
-      <h1 className="text-[40px] leading-none font-semibold tracking-[-0.03em]">Satz</h1>
-      <p className="mt-3 text-[15px] text-muted-foreground">
-        {learned === 0
-          ? 'Thirty minutes. One new word in every sentence.'
-          : due > 0
-            ? `${due} ${due === 1 ? 'sentence' : 'sentences'} to review, then new ones`
-            : 'Nothing to review. All new sentences today'}
+    <section className="flex flex-1 flex-col items-center pt-[10vh] text-center">
+      <p className="text-[13px] font-medium tracking-wide text-muted-foreground uppercase">Satz</p>
+      <h1 className="mt-2 text-[40px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
+        Day {Math.min(day, CHALLENGE_DAYS)} of {CHALLENGE_DAYS}
+      </h1>
+      <p className="mt-3 max-w-[340px] text-[15px] text-muted-foreground">
+        {finished
+          ? 'You have learned every sentence. Reviews keep them fresh.'
+          : goalMet
+            ? "Today's goal is done. See you tomorrow."
+            : openToday && plan.newToday > 0
+              ? `${plan.newToday} of ${plan.goal} new sentences done${plan.dueReviews > 0 ? `, ${plan.dueReviews} ${plan.dueReviews === 1 ? 'review' : 'reviews'} left` : ''}`
+              : `Today: ${plan.goal} new sentences${plan.dueReviews > 0 ? ` and ${plan.dueReviews} ${plan.dueReviews === 1 ? 'review' : 'reviews'}` : ''}`}
       </p>
 
-      <div className="mt-12 flex w-full max-w-[280px] flex-col gap-3">
-        <Button size="lg" onClick={onStart} disabled={total === null || finished}>
-          {open ? `Continue lesson · ${formatClock(left)} left` : "Start today's lesson"}
+      <div className="mt-10 flex w-full max-w-[280px] flex-col gap-3">
+        <Button size="lg" onClick={onStart} disabled={total === null}>
+          {goalMet ? 'Practise more' : openToday ? "Continue today's practice" : "Start today's practice"}
+        </Button>
+        <Button size="lg" variant="secondary" onClick={onShowStories} disabled={!state}>
+          Listening stories
         </Button>
       </div>
 
@@ -66,18 +87,23 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress 
         <p className="mt-4 text-[13px] text-muted-foreground">{failed ? 'Could not load the sentences. Reload to try again.' : 'Loading sentences'}</p>
       )}
 
-      <dl className="mt-14 flex gap-12 tabular-nums">
-        <Stat label="Learned" value={learned} />
-        <Stat label="Today" value={learnedToday} />
-        <Stat label="Minutes today" value={minutesToday} />
+      <dl className="mt-12 flex gap-10 tabular-nums">
+        <Stat label="Sentences" value={String(learned)} />
+        <Stat label="Words understood" value={understood === null ? '·' : `${understood}%`} />
+        <Stat label="Minutes today" value={String(minutesToday)} />
       </dl>
+      {learned > 0 && remaining > 0 && (
+        <p className="mt-6 max-w-[320px] text-[13px] text-muted-foreground">
+          At {DAILY_NEW} a day you finish the course on {finishOn.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.
+        </p>
+      )}
 
-      <p className="mt-10 max-w-[320px] text-[13px] text-muted-foreground">{memoryLine(progress)}</p>
+      <p className="mt-6 max-w-[320px] text-[13px] text-muted-foreground">{memoryLine(progress)}</p>
       <Button variant="ghost" size="sm" className="mt-2 text-muted-foreground" disabled={!state} onClick={onShowProgress}>
         See progress
       </Button>
 
-      <div className="mt-auto flex justify-center gap-2 pt-14">
+      <div className="mt-auto flex justify-center gap-2 pt-12">
         <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={!state} onClick={() => exportProgress(progress, today)}>
           Export
         </Button>
@@ -103,16 +129,16 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress 
           }}
         />
       </div>
-      <p className="mt-3 text-[11px] text-muted-foreground/70">
+      <p className="mt-3 max-w-[360px] text-[11px] text-muted-foreground/70">
         Sentences from{' '}
         <a href="https://tatoeba.org" target="_blank" rel="noreferrer" className="underline underline-offset-2">
           Tatoeba
         </a>
-        , CC BY 2.0 FR. Word notes from{' '}
+        , CC BY 2.0 FR, adapted to Austrian German. Word notes from{' '}
         <a href="https://en.wiktionary.org" target="_blank" rel="noreferrer" className="underline underline-offset-2">
           Wiktionary
         </a>
-        , CC BY-SA 4.0
+        , CC BY-SA 4.0. Voice by ElevenLabs.
       </p>
     </section>
   )
@@ -131,7 +157,7 @@ function memoryLine(progress: Progress): string {
   return `Reviews are tuned to your memory, from ${m.reviews} answers${better > 0 ? `, ${better}% more accurate than the default` : ''}.`
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col-reverse items-center">
       <dt className="mt-1 text-[13px] text-muted-foreground">{label}</dt>
