@@ -3,7 +3,7 @@ import { ArrowLeft, Check, Lock } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { useVoice } from '@/hooks/useGermanVoice'
-import type { Progress } from '@/lib/lesson'
+import { isPhrase, type Progress } from '@/lib/lesson'
 import { loadStories, type Story } from '@/lib/stories'
 
 interface Props {
@@ -28,7 +28,8 @@ export default function Stories({ progress, onBack, onHeard }: Props) {
 
   if (open) return <StoryView story={open} onBack={() => setOpen(null)} onHeard={onHeard} />
 
-  const learned = Object.keys(progress.cards).length
+  // Stories use course words only, so the daily phrases do not count toward unlocking them.
+  const learned = Object.keys(progress.cards).filter((k) => !isPhrase(Number(k))).length
   const heard = new Set(progress.stories)
   const next = stories?.find((s) => s.level <= learned && !heard.has(s.id))
   const levels = [...new Set((stories ?? []).map((s) => s.level))]
