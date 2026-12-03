@@ -127,6 +127,8 @@ test('home shows the day of the year, the goal and the stories', async ({ page }
   await expect(page.getByText('Today: 40 new sentences')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Listening stories' })).toBeVisible()
   await expect(page.getByRole('tab')).toHaveCount(0)
+  // The AI conversation only starts on day 30.
+  await expect(page.getByText("Today's conversation")).toHaveCount(0)
 })
 
 test('a new sentence plays twice, then about a minute later it is checked by listening', async ({ page }) => {
@@ -308,6 +310,28 @@ test('progress from before the fresh start is set aside, so the year begins at d
   expect(p.next).toBe(0)
   const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('satz.v2.before-fresh-start') ?? 'null'))
   expect(Object.keys(kept.cards)).toHaveLength(2)
+})
+
+test('from day 30, home offers a daily AI conversation with a prompt to copy', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await fakeVoice(page)
+  // Day 41, counted from a start after the fresh start.
+  const now = new Date(2027, 0, 20, 18, 0)
+  await page.clock.install({ time: now })
+  const at = now.getTime()
+  const card = { ...reviewCard(3, at + DAY), introduced: at - DAY }
+  await seed(page, { version: 2, course: 3, next: 3, cards: { 0: card, 1: card, 2: card }, lesson: null, history: [], accepted: {}, extra: {}, reviews: [], started: at - 40 * DAY, stories: [] })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Day 41 of 365' })).toBeVisible()
+  await expect(page.getByText("Today's conversation · 5 minutes")).toBeVisible()
+  await page.getByRole('button', { name: 'Copy the prompt' }).click()
+  await expect(page.getByText('Prompt copied')).toBeVisible()
+  const prompt = await page.evaluate(() => navigator.clipboard.readText())
+  expect(prompt).toContain("Today's topic:")
+  expect(prompt).toContain('about 5 minutes')
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Done today' })).toBeDisabled()
+  expect((await progress(page)).talks).toEqual(['2027-01-20'])
 })
 
 test('a new word shows its dictionary note', async ({ page }) => {

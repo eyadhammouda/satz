@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useNow, type CourseState } from '@/hooks/useProgress'
-import { coverageAt, loadCoverage, type Coverage } from '@/lib/course'
+import { coverageAt, ensureLoaded, getSentence, loadCoverage, type Coverage } from '@/lib/course'
 import { studyDay } from '@/lib/day'
 import { CHALLENGE_DAYS, challengeDay, DAILY_NEW, dayPlan, emptyProgress, isPhrase, type Progress } from '@/lib/lesson'
 import { MIN_REVIEWS } from '@/lib/model'
 import { exportProgress, readProgressFile } from '@/lib/progress'
+import { talkFor, talkPrompt } from '@/lib/talk'
 
 interface Props {
   state: CourseState | null
@@ -15,9 +16,10 @@ interface Props {
   onImport: (progress: Progress) => Promise<void>
   onShowProgress: () => void
   onShowStories: () => void
+  onTalkDone: (day: string) => void
 }
 
-export default function Home({ state, failed, onStart, onImport, onShowProgress, onShowStories }: Props) {
+export default function Home({ state, failed, onStart, onImport, onShowProgress, onShowStories, onTalkDone }: Props) {
   const now = useNow(30_000)
   const fileRef = useRef<HTMLInputElement>(null)
   const [coverage, setCoverage] = useState<Coverage>([])
@@ -86,6 +88,7 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
       {total === null && (
         <p className="mt-4 text-[13px] text-muted-foreground">{failed ? 'Could not load the sentences. Reload to try again.' : 'Loading sentences'}</p>
       )}
+      {state && <TalkCard progress={progress} day={day} today={today} onDone={() => onTalkDone(today)} />}
       {day <= 3 && !goalMet && (
         <p className="mt-6 max-w-[340px] text-[13px] text-muted-foreground">
           New sentences come first: listen, read, say each one twice. Quick checks follow: Peter says a sentence you just
@@ -146,6 +149,56 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
         </a>
         , CC BY-SA 4.0. Voice by ElevenLabs.
       </p>
+    </section>
+  )
+}
+
+/** Today's conversation with an AI voice partner, from day TALK_FROM_DAY: the topic, the prompt to copy, and Done. */
+function TalkCard({ progress, day, today, onDone }: { progress: Progress; day: number; today: string; onDone: () => void }) {
+  const talk = talkFor(day)
+  const topic = talk?.topic[0]
+  const [words, setWords] = useState<string[]>([])
+  const next = progress.next
+  // The words learned most recently, loaded ahead so copying happens right in the tap (Safari requires that).
+  useEffect(() => {
+    if (!topic) return
+    let cancelled = false
+    const positions = Array.from({ length: Math.min(15, next) }, (_, i) => next - 1 - i)
+    void ensureLoaded(positions)
+      .then(() => {
+        if (!cancelled) setWords([...new Set(positions.flatMap((i) => getSentence(i)?.newWord || []))])
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [topic, next])
+  if (!talk) return null
+  const done = progress.talks.includes(today)
+  const copy = () => {
+    navigator.clipboard.writeText(talkPrompt(talk, words)).then(
+      () => toast('Prompt copied. Paste it into ChatGPT or Claude in voice mode, then talk.'),
+      () => toast('Could not copy the prompt'),
+    )
+  }
+  return (
+    <section className="mt-8 w-full max-w-[340px] rounded-2xl bg-secondary p-5 text-left">
+      <p className="text-[13px] text-muted-foreground">Today's conversation · {talk.minutes} minutes</p>
+      <p lang="de" className="mt-1 text-[17px] font-semibold">
+        {talk.topic[0]}
+      </p>
+      <p className="text-[13px] text-muted-foreground">{talk.topic[1]}</p>
+      <p className="mt-3 text-[13px] text-muted-foreground">
+        Copy the prompt, open ChatGPT or Claude in voice mode, paste it and talk. Say "Fertig" at the end for your feedback.
+      </p>
+      <div className="mt-4 flex gap-2">
+        <Button size="sm" onClick={copy}>
+          Copy the prompt
+        </Button>
+        <Button size="sm" variant="ghost" disabled={done} onClick={onDone}>
+          {done ? 'Done today' : 'Done'}
+        </Button>
+      </div>
     </section>
   )
 }

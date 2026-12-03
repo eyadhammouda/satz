@@ -147,6 +147,8 @@ export interface Progress {
   started: number | null
   /** Listening stories the learner has heard, by id. */
   stories: string[]
+  /** Study days on which the learner had the day's AI conversation (see talk.ts). */
+  talks: string[]
   /** When this progress last changed, in ms. Sync keeps the newer copy. 0 for progress that never changed. */
   savedAt: number
 }
@@ -184,6 +186,7 @@ export const emptyProgress = (): Progress => ({
   model: null,
   started: null,
   stories: [],
+  talks: [],
   savedAt: 0,
 })
 
