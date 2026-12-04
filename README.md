@@ -10,5 +10,5 @@ Will report back by end of 2027 to see if this works, so stay tuned cutie patoot
 
 
 
-here are some austrian memes for you for reading this <3
+here are some austrian memes for you for reading this <3 ❤️
 
