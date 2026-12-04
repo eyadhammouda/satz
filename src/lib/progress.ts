@@ -64,6 +64,23 @@ function parseLesson(value: unknown): Lesson | null {
     reviewed: isCount(l.reviewed) ? l.reviewed : Object.keys(l.firstTry).length,
     goal: isCount(l.goal) ? l.goal : DAILY_NEW,
     bonus: isCount(l.bonus) ? l.bonus : 0,
+    done: isNumber(l.done) ? l.done : null,
+  }
+}
+
+/**
+ * Days used to follow the clock, a new one at 04:00. For progress saved then, every session that met the daily
+ * goal counts as a day done, and an open session that met it is marked done, so the next start begins the next day.
+ */
+export function countDays(progress: Progress): Progress {
+  const finished = progress.history.filter((h) => isCount(h.introduced) && h.introduced >= DAILY_NEW).length
+  const lesson = progress.lesson
+  // The goal itself, not any extra sentences added after it was met.
+  const met = lesson !== null && lesson.introduced.length >= lesson.goal
+  return {
+    ...progress,
+    daysDone: finished + (met ? 1 : 0),
+    lesson: lesson && met ? { ...lesson, done: lesson.done ?? (lesson.clock.lastActive ?? Math.max(lesson.started, progress.savedAt)) } : lesson,
   }
 }
 
@@ -112,7 +129,7 @@ export function parseProgress(data: unknown): Progress {
   const started = isNumber(d.started) ? d.started : null
   const stories = Array.isArray(d.stories) ? d.stories.filter((s): s is string => typeof s === 'string') : []
   const talks = Array.isArray(d.talks) ? d.talks.filter((s): s is string => typeof s === 'string') : []
-  return {
+  const progress: Progress = {
     version: 2,
     course,
     next: d.next,
@@ -124,10 +141,12 @@ export function parseProgress(data: unknown): Progress {
     reviews,
     model: parseModel(d.model),
     started,
+    daysDone: isCount(d.daysDone) ? d.daysDone : 0,
     stories,
     talks,
     savedAt: isNumber(d.savedAt) ? d.savedAt : 0,
   }
+  return isCount(d.daysDone) ? progress : countDays(progress)
 }
 
 function parseModel(value: unknown): PersonalModel | null {
@@ -197,6 +216,7 @@ export function migrateFromCourse1(progress: Progress, legacy: LegacyRow[]): Pro
     reviews,
     model: null,
     started: progress.started,
+    daysDone: progress.daysDone,
     stories: progress.stories,
     talks: progress.talks,
     savedAt: progress.savedAt,

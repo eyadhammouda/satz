@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChartLine, Check, Copy, Download, LogOut, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useNow, type CourseState } from '@/hooks/useProgress'
 import { coverageAt, ensureLoaded, getSentence, loadCoverage, type Coverage } from '@/lib/course'
 import { studyDay } from '@/lib/day'
-import { CHALLENGE_DAYS, challengeDay, DAILY_NEW, dayPlan, emptyProgress, isPhrase, type Progress } from '@/lib/lesson'
-import { MIN_REVIEWS } from '@/lib/model'
+import { CHALLENGE_DAYS, currentDay, dayFinished, dayOpen, dayPlan, emptyProgress, isPhrase, type Progress } from '@/lib/lesson'
 import { exportProgress, readProgressFile } from '@/lib/progress'
 import { talkFor, talkPrompt } from '@/lib/talk'
+
+/** Every block on the home screen shares this width, so their edges line up. */
+const COLUMN = 'w-full max-w-[360px]'
+/** A white button on the grey conversation card. */
+const CARD_BUTTON = 'bg-background text-foreground shadow-xs hover:bg-background/70 dark:bg-white/10 dark:hover:bg-white/15'
 
 interface Props {
   state: CourseState | null
@@ -38,18 +43,15 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
   const learned = Object.keys(progress.cards).filter((k) => !isPhrase(Number(k))).length
   const today = studyDay(now)
   const plan = dayPlan(progress, now)
-  const day = challengeDay(progress, now)
-  const openToday = progress.lesson?.day === today
-  const goalMet = plan.newToday >= plan.goal && plan.dueReviews === 0
-  const finished = total !== null && progress.next >= total && plan.dueReviews === 0
-  const todays = [
-    ...progress.history,
-    ...(progress.lesson ? [{ started: progress.lesson.started, activeMs: progress.lesson.clock.activeMs }] : []),
-  ].filter((h) => studyDay(h.started) === today)
-  const minutesToday = Math.round(todays.reduce((sum, h) => sum + h.activeMs, 0) / 60_000)
+  // Days follow the learner, not the clock: the day in progress, or the one just finished until the next start.
+  const day = currentDay(progress)
+  const open = dayOpen(progress)
+  const done = dayFinished(progress)
+  const courseDone = total !== null && progress.next >= total && plan.dueReviews === 0
+  // Minutes of the day in progress, or of the day just finished.
+  const minutesMs = progress.lesson ? progress.lesson.clock.activeMs : done ? (progress.history.at(-1)?.activeMs ?? 0) : 0
+  const minutes = Math.round(minutesMs / 60_000)
   const understood = coverageAt(coverage, learned)
-  const remaining = total === null ? 0 : Math.max(0, total - learned)
-  const finishOn = new Date(now + Math.ceil(remaining / DAILY_NEW) * 86_400_000)
 
   const importFile = async (file: File) => {
     try {
@@ -62,23 +64,26 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
 
   return (
     <section className="flex flex-1 flex-col items-center pt-[10vh] text-center">
-      <p className="text-[13px] font-medium tracking-wide text-muted-foreground uppercase">Satz</p>
-      <h1 className="mt-2 text-[40px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
+      <p className="flex items-center gap-2.5 text-[19px] font-semibold tracking-[-0.01em]">
+        <img src="/favicon.svg" alt="" className="size-8" />
+        Satz
+      </p>
+      <h1 className="mt-6 text-[44px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
         Day {Math.min(day, CHALLENGE_DAYS)} of {CHALLENGE_DAYS}
       </h1>
-      <p className="mt-3 max-w-[340px] text-[15px] text-muted-foreground">
-        {finished
+      <p className="mt-4 max-w-[360px] text-[17px] text-muted-foreground">
+        {courseDone
           ? 'You have learned every sentence. Reviews keep them fresh.'
-          : goalMet
-            ? "Today's goal is done. See you tomorrow."
-            : openToday && plan.newToday > 0
+          : done
+            ? `Done. Day ${day + 1} begins whenever you start it.`
+            : open && plan.newToday > 0
               ? `${plan.newToday} of ${plan.goal} new sentences done${plan.dueReviews > 0 ? `, ${plan.dueReviews} ${plan.dueReviews === 1 ? 'review' : 'reviews'} left` : ''}`
               : `Today: ${plan.goal} new sentences${plan.dueReviews > 0 ? ` and ${plan.dueReviews} ${plan.dueReviews === 1 ? 'review' : 'reviews'}` : ''}`}
       </p>
 
-      <div className="mt-10 flex w-full max-w-[280px] flex-col gap-3">
+      <div className={`mt-10 flex flex-col gap-3 ${COLUMN}`}>
         <Button size="lg" onClick={onStart} disabled={total === null}>
-          {goalMet ? 'Practise more' : openToday ? "Continue today's practice" : "Start today's practice"}
+          {done ? `Start day ${day + 1}` : open ? `Continue day ${day}` : `Start day ${day}`}
         </Button>
         <Button size="lg" variant="secondary" onClick={onShowStories} disabled={!state}>
           Listening stories
@@ -86,41 +91,43 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
       </div>
 
       {total === null && (
-        <p className="mt-4 text-[13px] text-muted-foreground">{failed ? 'Could not load the sentences. Reload to try again.' : 'Loading sentences'}</p>
+        <p className="mt-4 text-[15px] text-muted-foreground">{failed ? 'Could not load the sentences. Reload to try again.' : 'Loading sentences'}</p>
       )}
-      {state && <TalkCard progress={progress} day={day} today={today} onDone={() => onTalkDone(today)} />}
-      {day <= 3 && !goalMet && (
-        <p className="mt-6 max-w-[340px] text-[13px] text-muted-foreground">
-          New sentences come first: listen, read, say each one twice. Quick checks follow: Peter says a sentence you just
-          saw, and you answer honestly whether you knew what it means. The app tells you when the day is done.
-        </p>
-      )}
+      {state && <TalkCard progress={progress} day={day} onDone={() => onTalkDone(String(day))} />}
 
-      <dl className="mt-12 flex gap-10 tabular-nums">
+      <dl className={`mt-12 grid grid-cols-3 gap-4 tabular-nums ${COLUMN}`}>
         <Stat label="Sentences" value={String(learned)} />
-        <Stat label="Words understood" value={understood === null ? '·' : `${understood}%`} />
-        <Stat label="Minutes today" value={String(minutesToday)} />
+        <Stat label="Understood" value={understood === null ? '·' : `${understood}%`} />
+        <Stat label="Minutes today" value={String(minutes)} />
       </dl>
-      {learned > 0 && remaining > 0 && (
-        <p className="mt-6 max-w-[320px] text-[13px] text-muted-foreground">
-          At {DAILY_NEW} a day you finish the course on {finishOn.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.
-        </p>
-      )}
-
-      <p className="mt-6 max-w-[320px] text-[13px] text-muted-foreground">{memoryLine(progress)}</p>
-      <Button variant="ghost" size="sm" className="mt-2 text-muted-foreground" disabled={!state} onClick={onShowProgress}>
+      <Button
+        variant="ghost"
+        size="lg"
+        className={`mt-10 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400 dark:hover:bg-emerald-950 dark:hover:text-emerald-300 ${COLUMN}`}
+        disabled={!state}
+        onClick={onShowProgress}
+      >
+        <ChartLine />
         See progress
       </Button>
 
-      <div className="mt-auto flex justify-center gap-2 pt-12">
-        <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={!state} onClick={() => exportProgress(progress, today)}>
+      <div className={`mt-auto grid grid-cols-3 gap-2 pt-12 ${COLUMN}`}>
+        <Button variant="ghost" size="sm" disabled={!state} onClick={() => exportProgress(progress, today)}>
+          <Download />
           Export
         </Button>
-        <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={!state} onClick={() => fileRef.current?.click()}>
+        <Button variant="ghost" size="sm" disabled={!state} onClick={() => fileRef.current?.click()}>
+          <Upload />
           Import
         </Button>
-        <form method="post" action="/api/auth/logout">
-          <Button type="submit" variant="ghost" size="sm" className="text-muted-foreground">
+        <form method="post" action="/api/auth/logout" className="grid">
+          <Button
+            type="submit"
+            variant="ghost"
+            size="sm"
+            className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50 dark:hover:text-red-300"
+          >
+            <LogOut />
             Sign out
           </Button>
         </form>
@@ -138,23 +145,12 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
           }}
         />
       </div>
-      <p className="mt-3 max-w-[360px] text-[11px] text-muted-foreground/70">
-        Sentences from{' '}
-        <a href="https://tatoeba.org" target="_blank" rel="noreferrer" className="underline underline-offset-2">
-          Tatoeba
-        </a>
-        , CC BY 2.0 FR, adapted to Austrian German. Word notes from{' '}
-        <a href="https://en.wiktionary.org" target="_blank" rel="noreferrer" className="underline underline-offset-2">
-          Wiktionary
-        </a>
-        , CC BY-SA 4.0. Voice by ElevenLabs.
-      </p>
     </section>
   )
 }
 
 /** Today's conversation with an AI voice partner, from day TALK_FROM_DAY: the topic, the prompt to copy, and Done. */
-function TalkCard({ progress, day, today, onDone }: { progress: Progress; day: number; today: string; onDone: () => void }) {
+function TalkCard({ progress, day, onDone }: { progress: Progress; day: number; onDone: () => void }) {
   const talk = talkFor(day)
   const topic = talk?.topic[0]
   const [words, setWords] = useState<string[]>([])
@@ -174,7 +170,7 @@ function TalkCard({ progress, day, today, onDone }: { progress: Progress; day: n
     }
   }, [topic, next])
   if (!talk) return null
-  const done = progress.talks.includes(today)
+  const done = progress.talks.includes(String(day))
   const copy = () => {
     navigator.clipboard.writeText(talkPrompt(talk, words)).then(
       () => toast('Prompt copied. Paste it into ChatGPT or Claude in voice mode, then talk.'),
@@ -182,20 +178,22 @@ function TalkCard({ progress, day, today, onDone }: { progress: Progress; day: n
     )
   }
   return (
-    <section className="mt-8 w-full max-w-[340px] rounded-2xl bg-secondary p-5 text-left">
-      <p className="text-[13px] text-muted-foreground">Today's conversation · {talk.minutes} minutes</p>
-      <p lang="de" className="mt-1 text-[17px] font-semibold">
+    <section className={`mt-8 rounded-2xl bg-secondary p-5 text-left ${COLUMN}`}>
+      <p className="text-[15px] text-muted-foreground">Today's conversation · {talk.minutes} minutes</p>
+      <p lang="de" className="mt-1 text-[19px] font-semibold">
         {talk.topic[0]}
       </p>
-      <p className="text-[13px] text-muted-foreground">{talk.topic[1]}</p>
-      <p className="mt-3 text-[13px] text-muted-foreground">
+      <p className="text-[15px] text-muted-foreground">{talk.topic[1]}</p>
+      <p className="mt-3 text-[15px] text-muted-foreground">
         Copy the prompt, open ChatGPT or Claude in voice mode, paste it and talk. Say "Fertig" at the end for your feedback.
       </p>
-      <div className="mt-4 flex gap-2">
-        <Button size="sm" onClick={copy}>
-          Copy the prompt
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <Button className={CARD_BUTTON} onClick={copy}>
+          <Copy />
+          Copy prompt
         </Button>
-        <Button size="sm" variant="ghost" disabled={done} onClick={onDone}>
+        <Button className={CARD_BUTTON} disabled={done} onClick={onDone}>
+          <Check />
           {done ? 'Done today' : 'Done'}
         </Button>
       </div>
@@ -203,24 +201,11 @@ function TalkCard({ progress, day, today, onDone }: { progress: Progress; day: n
   )
 }
 
-/** One quiet line about the memory model that times the reviews. */
-function memoryLine(progress: Progress): string {
-  const answers = progress.reviews.length
-  const m = progress.model
-  if (!m) {
-    return answers < MIN_REVIEWS
-      ? `Reviews will be tuned to your memory after ${MIN_REVIEWS} answers. ${answers} so far.`
-      : 'Tuning reviews to your memory.'
-  }
-  const better = Math.max(0, Math.round((1 - m.logLoss / m.defaultLogLoss) * 100))
-  return `Reviews are tuned to your memory, from ${m.reviews} answers${better > 0 ? `, ${better}% more accurate than the default` : ''}.`
-}
-
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex flex-col-reverse items-center">
-      <dt className="mt-1 text-[13px] text-muted-foreground">{label}</dt>
-      <dd className="text-[28px] leading-none font-semibold tracking-[-0.02em]">{value}</dd>
+    <div className="flex flex-col-reverse items-center justify-end">
+      <dt className="mt-1 text-[15px] text-balance text-muted-foreground">{label}</dt>
+      <dd className="text-[32px] leading-none font-semibold tracking-[-0.02em]">{value}</dd>
     </div>
   )
 }

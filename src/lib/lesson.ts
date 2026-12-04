@@ -19,6 +19,10 @@ export const MIN_DAILY_NEW = 10
 export const BONUS_NEW = 10
 /** Sentences being learned at once (introduced but not yet through their same-day steps). */
 export const MAX_OPEN = 6
+/** The most sentences in their first steps when nothing else is ready to check. */
+export const MAX_OPEN_HARD = 10
+/** A sentence is never checked sooner than this after it was last seen: an instant check only tests short-term memory. */
+export const MIN_GAP_MS = 60_000
 export const WARMUP_REVIEWS = 5
 export const REVIEWS_BETWEEN_NEW = 3
 export const LEARN_AHEAD_MS = 10 * 60_000
@@ -84,7 +88,7 @@ export interface StoredCard {
 
 export interface Lesson {
   started: number
-  /** The study day this session belongs to (see day.ts). A new day starts a new session. */
+  /** The study day the session started on (see day.ts), kept for the record. A day ends when its goal is done, not by the clock. */
   day: string
   clock: Clock
   /** Course positions shown for the first time in this session, in order. */
@@ -99,6 +103,8 @@ export interface Lesson {
   reviewed: number
   /** New sentences for this day, fixed when the session starts. */
   goal: number
+  /** When this day's goal was met, or null while the day is still open. The next start then begins the next day. */
+  done: number | null
   /** Extra new sentences asked for after the goal was met. */
   bonus: number
 }
@@ -145,9 +151,14 @@ export interface Progress {
   model: PersonalModel | null
   /** When the year's challenge started: the first session on this course. */
   started: number | null
+  /**
+   * Days of the challenge whose goal is done. Days follow the learner, not the clock: a day lasts until its goal is
+   * done, however late it runs, and the next start begins the next day.
+   */
+  daysDone: number
   /** Listening stories the learner has heard, by id. */
   stories: string[]
-  /** Study days on which the learner had the day's AI conversation (see talk.ts). */
+  /** Challenge days (as strings, such as "31") on which the learner had the day's AI conversation (see talk.ts). */
   talks: string[]
   /** When this progress last changed, in ms. Sync keeps the newer copy. 0 for progress that never changed. */
   savedAt: number
@@ -170,6 +181,8 @@ export type Step =
   | { kind: 'intro'; index: number }
   | { kind: 'test'; index: number; reason: Reason; mode: Mode }
   | { kind: 'done'; why: 'goal' | 'empty' }
+  /** Only checks of sentences just seen are left: a short pause until `until`, or check `index` now. */
+  | { kind: 'wait'; until: number; index: number }
 
 export const COURSE_VERSION = 3
 
@@ -185,6 +198,7 @@ export const emptyProgress = (): Progress => ({
   reviews: [],
   model: null,
   started: null,
+  daysDone: 0,
   stories: [],
   talks: [],
   savedAt: 0,
@@ -228,21 +242,38 @@ export function dueReviewCount(progress: Progress, now: number): number {
   return Object.values(progress.cards).filter((c) => c.state === State.Review && c.due <= now).length
 }
 
-/** New sentences first shown on a study day, across all its sessions. */
-export function introducedOn(progress: Progress, day: string): number {
-  return Object.values(progress.cards).filter((c) => studyDay(c.introduced) === day).length
-}
-
 /** How many new sentences a day can take: DAILY_NEW, fewer when the due reviews alone fill most of the day. */
 export function dailyGoal(dueReviews: number): number {
   const room = Math.floor((DAY_BUDGET_MS - dueReviews * REVIEW_MS) / NEW_MS)
   return Math.max(MIN_DAILY_NEW, Math.min(DAILY_NEW, room))
 }
 
-/** Opens today's session: an unfinished session from today carries on, an older one is closed first. */
+/**
+ * Opens the day's practice. A day that is not done carries on, whatever the clock says. Once its goal is done, the
+ * next start closes it and begins the next day.
+ */
 export function resumeOrStart(progress: Progress, now: number): Progress {
-  if (progress.lesson?.day === studyDay(now)) return progress
-  return startLesson(progress.lesson ? endLesson(progress, now) : progress, now)
+  const lesson = progress.lesson
+  if (lesson && lesson.done === null) return progress
+  return startLesson(lesson ? endLesson(progress, Math.max(lesson.done ?? 0, lesson.clock.lastActive ?? 0)) : progress, now)
+}
+
+/** Marks the day's goal as done, once. Until the learner starts again, the day stays finished. */
+export function finishDay(progress: Progress, now: number): Progress {
+  const lesson = progress.lesson
+  if (!lesson || lesson.done !== null) return progress
+  return { ...progress, daysDone: progress.daysDone + 1, lesson: { ...lesson, done: now } }
+}
+
+/** Whether a day is in progress: started, and its goal not done yet. */
+export const dayOpen = (progress: Progress): boolean => progress.lesson !== null && progress.lesson.done === null
+
+/** Whether the last day's goal is done and the next day has not started yet. */
+export const dayFinished = (progress: Progress): boolean => !dayOpen(progress) && progress.daysDone > 0
+
+/** The challenge day: the one in progress, or the one just finished until the next one starts. Day 1 to begin with. */
+export function currentDay(progress: Progress): number {
+  return dayFinished(progress) ? progress.daysDone : progress.daysDone + 1
 }
 
 export function startLesson(progress: Progress, now: number): Progress {
@@ -260,6 +291,7 @@ export function startLesson(progress: Progress, now: number): Progress {
       reviewed: 0,
       goal: dailyGoal(dueReviewCount(progress, now)),
       bonus: 0,
+      done: null,
     },
   }
 }
@@ -279,23 +311,14 @@ export interface DayPlan {
 
 /** Where today stands: new sentences shown and the goal, reviews still due, and sentences still being learned. */
 export function dayPlan(progress: Progress, now: number): DayPlan {
-  const day = studyDay(now)
-  const lesson = progress.lesson?.day === day ? progress.lesson : null
+  const lesson = progress.lesson
   const dueReviews = dueReviewCount(progress, now)
   return {
-    newToday: introducedOn(progress, day),
+    newToday: lesson ? lesson.introduced.length : 0,
     goal: lesson ? lesson.goal + lesson.bonus : dailyGoal(dueReviews),
     dueReviews,
     open: Object.values(progress.cards).filter(isLearning).length,
   }
-}
-
-/** Day number of the challenge, starting at 1 on the first day of practice. */
-export function challengeDay(progress: Progress, now: number): number {
-  if (progress.started === null) return 1
-  const start = new Date(`${studyDay(progress.started)}T12:00:00`)
-  const today = new Date(`${studyDay(now)}T12:00:00`)
-  return Math.round((today.getTime() - start.getTime()) / 86_400_000) + 1
 }
 
 /** Decides what to study next. Call it after every answer; it never interrupts a card. `phrases` is how many everyday phrases exist. */
@@ -311,10 +334,10 @@ export function nextStep(progress: Progress, total: number, now: number, phrases
   const dueReviews = entries.filter((e) => e.card.state === State.Review && e.card.due <= now)
   const upcoming = nextUnlearned(progress)
   const goal = lesson.goal + lesson.bonus
-  const newToday = introducedOn(progress, lesson.day)
+  const newToday = lesson.introduced.length
   // Phrases are introduced in order, so the next one follows the count of those already learned.
   const phraseCards = entries.filter((e) => isPhrase(e.index))
-  const phrasesToday = phraseCards.filter((e) => studyDay(e.card.introduced) === lesson.day).length
+  const phrasesToday = lesson.introduced.filter(isPhrase).length
   const phraseNext =
     phraseCards.length < phrases && phrasesToday < PHRASES_PER_DAY && newToday - phrasesToday >= phrasesToday * PHRASE_EVERY
   const canIntroduce = (phraseNext || upcoming < total) && learning.length < MAX_OPEN && newToday < goal
@@ -332,9 +355,17 @@ export function nextStep(progress: Progress, total: number, now: number, phrases
 
   if (canIntroduce) return intro
 
-  // Anki's "learn ahead": rather than wait, test a sentence that is due within a few minutes.
-  if (learning[0] && learning[0].card.due - now <= LEARN_AHEAD_MS) {
-    return { kind: 'test', index: learning[0].index, reason: 'learning', mode: 'listen' }
+  // Anki's "learn ahead": rather than wait, check a sentence due within a few minutes, but never one seen in the
+  // last MIN_GAP_MS.
+  const lastSeen = (c: StoredCard) => c.last_review ?? c.introduced
+  const soon = learning.filter((e) => e.card.due - now <= LEARN_AHEAD_MS)
+  const ready = soon.find((e) => now - lastSeen(e.card) >= MIN_GAP_MS)
+  if (ready) return { kind: 'test', index: ready.index, reason: 'learning', mode: 'listen' }
+  // Nothing is ready yet: teach the next new sentence if today has room for it, even past MAX_OPEN.
+  if ((phraseNext || upcoming < total) && learning.length < MAX_OPEN_HARD && newToday < goal) return intro
+  if (soon.length > 0) {
+    const first = soon.reduce((a, b) => (lastSeen(a.card) <= lastSeen(b.card) ? a : b))
+    return { kind: 'wait', until: lastSeen(first.card) + MIN_GAP_MS, index: first.index }
   }
   return { kind: 'done', why: upcoming >= total && learning.length === 0 ? 'empty' : 'goal' }
 }

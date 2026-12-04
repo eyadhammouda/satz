@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { loadIndex, loadLegacyV1, setExtraSentences } from '@/lib/course'
-import { COURSE_VERSION, emptyProgress, FRESH_START, type Progress } from '@/lib/lesson'
+import { COURSE_VERSION, dayOpen, emptyProgress, FRESH_START, type Progress } from '@/lib/lesson'
 import { isBeforeFreshStart, loadProgress, migrateFromCourse1, parseProgress, PROGRESS_KEY, saveProgress } from '@/lib/progress'
 import { newer, pullProgress, pushProgress } from '@/lib/sync'
 
@@ -92,7 +92,8 @@ export function useProgress() {
     }
   })
 
-  const sessionOpen = state?.progress.lesson !== null && state?.progress.lesson !== undefined
+  // Open while a day is in progress; a day whose goal is done counts as finished.
+  const sessionOpen = state ? dayOpen(state.progress) : false
   useEffect(() => {
     void push(false)
   }, [state?.progress.savedAt, pulled])

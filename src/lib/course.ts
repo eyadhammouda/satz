@@ -159,9 +159,13 @@ export function loadCoverage(): Promise<Coverage> {
 /** Whole percent of spoken German understood after `learned` sentences, or null without a table. */
 export function coverageAt(table: Coverage, learned: number): number | null {
   if (table.length === 0) return null
-  let best = table[0]
-  for (const row of table) if (row[0] <= learned) best = row
-  return Math.round(best[1])
+  // Rows come every 100 sentences, so read between them: the share climbs steeply over the first ones.
+  const after = table.findIndex((row) => row[0] > learned)
+  if (after === -1) return Math.round(table.at(-1)![1])
+  if (after === 0) return Math.round(table[0][1])
+  const [x0, y0] = table[after - 1]
+  const [x1, y1] = table[after]
+  return Math.round(y0 + ((y1 - y0) * (learned - x0)) / (x1 - x0))
 }
 
 /** A short dictionary note for a new word: [base form with article, what this form is, meaning]. */

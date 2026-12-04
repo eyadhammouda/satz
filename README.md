@@ -32,14 +32,16 @@ Live at [satz-app.vercel.app](https://satz-app.vercel.app). Private: only the ow
 ## How a day works
 
 - **New sentences** come from a course of about 14,300, and each one brings exactly one word you have not met yet, the most common first, with Austrian words such as Jänner, Sackerl and Paradeiser. The new word is underlined, with a short dictionary note. Peter says it twice; you read it with its English and say it aloud twice.
-- **Listening reviews:** Peter speaks first, with nothing on screen. You work out what it means, then check and mark it "Got it" or "Missed", and say it once more.
+- **Listening reviews:** Peter speaks first, with nothing on screen. You work out what it means; three seconds after he finishes the answer shows itself (or press Enter sooner). Mark it "Knew it" or "Didn't know", and say it once more.
 - **Speaking reviews:** you see the English, say the German aloud, then hear Peter and compare. Reviews alternate between listening and speaking.
-- **Repeats** follow the research on spaced retrieval: a new sentence is checked after about 1 minute, 10 minutes and the next day, then scheduled by [FSRS](https://github.com/open-spaced-repetition/ts-fsrs) over weeks and months. After 200 answers, the official FSRS optimizer fits the timing to your own memory.
+- **Keys:** Enter always moves on (Next, Show, Knew it), Space plays the sentence again, 1 is "Didn't know".
+- **Repeats** follow the research on spaced retrieval: a new sentence is checked after about 1 minute, 10 minutes and the next day, never sooner than a minute after you last saw it, then scheduled by [FSRS](https://github.com/open-spaced-repetition/ts-fsrs) over weeks and months. After 200 answers, the official FSRS optimizer fits the timing to your own memory.
 - **Listening stories:** short stories about Peter's life in Linz, written only with words you already know, unlock as the course goes on. Listen, read along, then repeat each sentence after him.
 - **Talking:** from day 30, the home screen gives a daily topic and a prompt to paste into ChatGPT or Claude voice mode for a 5 to 15 minute conversation in German, with the three most useful corrections at the end.
+- **A day ends when its goal is done**, not at midnight: finish at 1 am, and the next time you start, whenever that is, is the next day.
 - **The day's goal** shrinks on heavy days so practice stays under about three hours. "Day 12 of 365" and the share of everyday spoken German you understand show on the home screen.
 
-Progress stays in your browser. Use Export now and then to keep a backup.
+Progress is kept in your browser and synced to a private store on the server, with a daily backup. Export saves a copy of your own.
 
 ## Run it
 

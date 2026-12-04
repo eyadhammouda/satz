@@ -3,14 +3,18 @@ import { describe, expect, it } from 'vitest'
 import {
   addBonus,
   BONUS_NEW,
-  challengeDay,
+  currentDay,
   DAILY_NEW,
   dailyGoal,
+  dayFinished,
+  dayOpen,
   dayPlan,
   emptyProgress,
+  finishDay,
   introduce,
   isPhrase,
-  MAX_OPEN,
+  MAX_OPEN_HARD,
+  MIN_GAP_MS,
   PHRASE_BASE,
   PHRASES_PER_DAY,
   MIN_DAILY_NEW,
@@ -31,16 +35,26 @@ const DAY = 86_400_000
 // 18:00 local time, well inside a study day.
 const START = new Date(2026, 11, 4, 18, 0).getTime()
 
-/** Answers whatever comes next until the day is done, with `pass` deciding each answer. */
-function run(progress: Progress, start: number, pass: (step: Step) => boolean = () => true, limit = 2000, phrases = 0) {
+/**
+ * Answers whatever comes next until the day is done, with `pass` deciding each answer and each card taking `stepMs`.
+ * A pause is waited out. At the end the day is marked done, as the practice screen does.
+ */
+function run(progress: Progress, start: number, pass: (step: Step) => boolean = () => true, limit = 2000, phrases = 0, stepMs = 15_000) {
   let p = progress
   let now = start
   const steps: Step[] = []
   for (let i = 0; i < limit; i++) {
     const step = nextStep(p, TOTAL, now, phrases)
     steps.push(step)
-    if (step.kind === 'done') break
-    now += 15_000
+    if (step.kind === 'done') {
+      p = finishDay(p, now)
+      break
+    }
+    if (step.kind === 'wait') {
+      now = step.until
+      continue
+    }
+    now += stepMs
     p = step.kind === 'intro' ? introduce(p, now, step.index) : recordAnswer(p, step.index, pass(step), step.reason, now)
   }
   return { p, now, steps }
@@ -68,11 +82,51 @@ describe('a first day', () => {
     for (let i = 0; i < 300; i++) {
       const step = nextStep(p, TOTAL, now)
       if (step.kind === 'done') break
+      if (step.kind === 'wait') {
+        now = step.until
+        continue
+      }
       now += 5_000
       p = step.kind === 'intro' ? introduce(p, now) : recordAnswer(p, step.index, true, step.reason, now)
       const open = Object.values(p.cards).filter((c) => c.state !== State.Review).length
-      expect(open).toBeLessThanOrEqual(MAX_OPEN)
+      expect(open).toBeLessThanOrEqual(MAX_OPEN_HARD)
     }
+  })
+
+  it('never checks a sentence within a minute of seeing it, even for a fast learner', () => {
+    for (const stepMs of [3_000, 15_000, 40_000]) {
+      let p = startLesson(emptyProgress(), START)
+      let now = START
+      const seen = new Map<number, number>()
+      let tests = 0
+      for (let i = 0; i < 1000; i++) {
+        const step = nextStep(p, TOTAL, now)
+        if (step.kind === 'done') break
+        if (step.kind === 'wait') {
+          expect(step.until).toBeGreaterThan(now)
+          now = step.until
+          continue
+        }
+        if (step.kind === 'test') {
+          tests++
+          expect(now - (seen.get(step.index) ?? -Infinity)).toBeGreaterThanOrEqual(MIN_GAP_MS)
+        }
+        now += stepMs
+        seen.set(step.index, now)
+        p = step.kind === 'intro' ? introduce(p, now, step.index) : recordAnswer(p, step.index, true, step.reason, now)
+      }
+      expect(tests).toBe(2 * DAILY_NEW)
+    }
+  })
+
+  it('pauses rather than check a sentence just seen, then checks it once the minute is up', () => {
+    // The last new sentence of the day, just shown: nothing else is left.
+    let p = startLesson(emptyProgress(), START)
+    p = { ...p, lesson: p.lesson && { ...p.lesson, goal: 1 } }
+    p = introduce(p, START, 0)
+    const pause = nextStep(p, TOTAL, START + 20_000)
+    expect(pause).toEqual({ kind: 'wait', until: START + MIN_GAP_MS, index: 0 })
+    expect(nextStep(p, TOTAL, START + MIN_GAP_MS)).toEqual({ kind: 'test', index: 0, reason: 'learning', mode: 'listen' })
   })
 
   it('brings a missed sentence back the same day', () => {
@@ -97,12 +151,26 @@ describe('the next day', () => {
     expect(intros(steps)).toBe(DAILY_NEW)
   })
 
-  it('opens a new session for a new day and keeps the old one in the history', () => {
+  it('begins once the goal is done and the learner starts again, even in the middle of the night', () => {
     const p = firstDay()
-    const next = resumeOrStart(p, START + DAY)
-    expect(next.lesson?.started).toBe(START + DAY)
+    expect(dayFinished(p)).toBe(true)
+    expect(currentDay(p)).toBe(1)
+    // Finished after midnight, started again at 01:30: day 2, kept in step with the history.
+    const late = START + 7.5 * 60 * MIN
+    const next = resumeOrStart(p, late)
+    expect(currentDay(next)).toBe(2)
+    expect(next.lesson?.started).toBe(late)
     expect(next.history).toHaveLength(p.history.length + 1)
-    expect(resumeOrStart(next, START + DAY + 5 * MIN)).toBe(next)
+    expect(resumeOrStart(next, late + 5 * MIN)).toBe(next)
+  })
+
+  it('does not begin while the goal is not done, however many nights pass', () => {
+    let p = startLesson(emptyProgress(), START)
+    for (let i = 0; i < 10; i++) p = introduce(p, START + i * MIN)
+    const twoEveningsLater = START + 2 * DAY
+    expect(resumeOrStart(p, twoEveningsLater)).toBe(p)
+    expect(currentDay(p)).toBe(1)
+    expect(dayPlan(p, twoEveningsLater).newToday).toBe(10)
   })
 })
 
@@ -114,11 +182,13 @@ describe('the daily goal', () => {
     expect(dailyGoal(5000)).toBe(MIN_DAILY_NEW)
   })
 
-  it('can grow by a few more sentences when the learner asks', () => {
+  it('can grow by a few more sentences when the learner asks, still the same day', () => {
     const done = run(startLesson(emptyProgress(), START), START)
     const more = addBonus(done.p)
-    const { steps } = run(more, done.now)
+    const { p, steps } = run(more, done.now)
     expect(intros(steps)).toBe(BONUS_NEW)
+    expect(p.daysDone).toBe(1)
+    expect(currentDay(p)).toBe(1)
   })
 
   it('ends when every sentence is learned and nothing is waiting', () => {
@@ -166,13 +236,21 @@ describe('review modes', () => {
 })
 
 describe('the challenge', () => {
-  it('counts days from the first session', () => {
-    expect(challengeDay(emptyProgress(), START)).toBe(1)
-    const p = startLesson(emptyProgress(), START)
+  it('counts days by goals done, not by the calendar', () => {
+    expect(currentDay(emptyProgress())).toBe(1)
+    let p = startLesson(emptyProgress(), START)
     expect(p.started).toBe(START)
-    expect(challengeDay(p, START + 5 * MIN)).toBe(1)
-    expect(challengeDay(p, START + 9 * DAY)).toBe(10)
-    expect(startLesson(p, START + DAY).started).toBe(START)
+    expect(dayOpen(p)).toBe(true)
+    // Nine calendar days later the first day is still the first day.
+    expect(currentDay(resumeOrStart(p, START + 9 * DAY))).toBe(1)
+    p = finishDay(p, START + 3 * 60 * MIN)
+    expect(dayOpen(p)).toBe(false)
+    expect(currentDay(p)).toBe(1)
+    // A day is done once, however often its goal is reached.
+    expect(finishDay(p, START + 4 * 60 * MIN)).toBe(p)
+    p = resumeOrStart(p, START + 3 * 60 * MIN + 5 * MIN)
+    expect(currentDay(p)).toBe(2)
+    expect(p.started).toBe(START)
   })
 
   it('logs every graded answer for the memory model', () => {
