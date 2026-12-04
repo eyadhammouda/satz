@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { ArrowLeft, Check, Lock } from 'lucide-react'
+import { Check, ChevronLeft, Lock } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { useVoice } from '@/hooks/useGermanVoice'
@@ -37,11 +37,11 @@ export default function Stories({ progress, onBack, onHeard }: Props) {
   return (
     <section className="flex flex-1 flex-col">
       <Button variant="ghost" size="sm" className="-ml-3 self-start text-muted-foreground" onClick={onBack}>
-        <ArrowLeft className="size-4" />
+        <ChevronLeft />
         Back
       </Button>
-      <h1 className="mt-4 text-[28px] leading-tight font-semibold tracking-tight">Listening stories</h1>
-      <p className="mt-2 text-[15px] text-muted-foreground">
+      <h1 className="mt-4 text-[32px] leading-tight font-semibold tracking-tight">Listening stories</h1>
+      <p className="mt-2 text-[17px] text-muted-foreground">
         Peter's life in Linz, told only with words you already know. Listen once without the text, once reading along, then repeat
         each sentence after him.
       </p>
@@ -49,7 +49,7 @@ export default function Stories({ progress, onBack, onHeard }: Props) {
       {stories === null ? (
         <div className="mt-10" aria-busy />
       ) : stories.length === 0 ? (
-        <p className="mt-10 text-[15px] text-muted-foreground">The stories are on their way.</p>
+        <p className="mt-10 text-[17px] text-muted-foreground">The stories are on their way.</p>
       ) : (
         <>
           {next && (
@@ -58,16 +58,16 @@ export default function Stories({ progress, onBack, onHeard }: Props) {
               className="mt-8 rounded-2xl bg-secondary p-5 text-left transition-transform duration-100 ease-out active:scale-[0.98]"
               onClick={() => setOpen(next)}
             >
-              <span className="text-[13px] text-muted-foreground">Today's story</span>
-              <span lang="de" className="mt-1 block text-[20px] font-semibold">
+              <span className="text-[15px] text-muted-foreground">Today's story</span>
+              <span lang="de" className="mt-1 block text-[22px] font-semibold">
                 {next.title}
               </span>
-              <span className="block text-[15px] text-muted-foreground">{next.titleEn}</span>
+              <span className="block text-[17px] text-muted-foreground">{next.titleEn}</span>
             </button>
           )}
           {levels.map((level) => (
             <div key={level} className="mt-8">
-              <h2 className="text-[13px] font-medium text-muted-foreground">
+              <h2 className="text-[15px] font-medium text-muted-foreground">
                 {level <= learned ? `After ${level.toLocaleString('en')} sentences` : `Unlocks at ${level.toLocaleString('en')} sentences`}
               </h2>
               <ul className="mt-2 divide-y divide-border">
@@ -84,15 +84,15 @@ export default function Stories({ progress, onBack, onHeard }: Props) {
                           onClick={() => setOpen(s)}
                         >
                           <span className="flex-1">
-                            <span lang="de" className="block text-[17px]">
+                            <span lang="de" className="block text-[19px]">
                               {s.title}
                             </span>
-                            <span className="block text-[13px] text-muted-foreground">{s.titleEn}</span>
+                            <span className="block text-[15px] text-muted-foreground">{s.titleEn}</span>
                           </span>
                           {locked ? (
                             <Lock className="size-4 text-muted-foreground" aria-label="Locked" />
                           ) : heard.has(s.id) ? (
-                            <Check className="size-4 text-muted-foreground" aria-label="Heard" />
+                            <Check className="size-4 text-emerald-500" aria-label="Heard" />
                           ) : null}
                         </button>
                       </li>
@@ -175,13 +175,13 @@ function StoryView({ story, onBack, onHeard }: { story: Story; onBack: () => voi
           onBack()
         }}
       >
-        <ArrowLeft className="size-4" />
+        <ChevronLeft />
         Stories
       </Button>
-      <h1 lang="de" className="mt-4 text-[28px] leading-tight font-semibold tracking-tight">
+      <h1 lang="de" className="mt-4 text-[32px] leading-tight font-semibold tracking-tight">
         {story.title}
       </h1>
-      <p className="mt-1 text-[15px] text-muted-foreground">{story.titleEn}</p>
+      <p className="mt-1 text-[17px] text-muted-foreground">{story.titleEn}</p>
 
       <div className="mt-6 flex flex-wrap gap-2">
         {mode ? (
@@ -207,7 +207,7 @@ function StoryView({ story, onBack, onHeard }: { story: Story; onBack: () => voi
       </Button>
 
       {mode === 'listen' ? (
-        <p className="mt-10 text-[17px] text-muted-foreground">
+        <p className="mt-10 text-[19px] text-muted-foreground">
           Sentence {at + 1} of {story.sentences.length}. Just listen.
         </p>
       ) : (
@@ -223,10 +223,10 @@ function StoryView({ story, onBack, onHeard }: { story: Story; onBack: () => voi
                   else voice?.speak(german)
                 }}
               >
-                <span lang="de" className={cn('block text-[19px] leading-snug', at === i && 'font-medium')}>
+                <span lang="de" className={cn('block text-[21px] leading-snug', at === i && 'font-medium')}>
                   {german}
                 </span>
-                {english && <span className="block text-[15px] text-muted-foreground">{en}</span>}
+                {english && <span className="block text-[17px] text-muted-foreground">{en}</span>}
               </button>
             </li>
           ))}

@@ -47,7 +47,8 @@ const card = (due, reps) => ({
   last_review: NOW.getTime() - 3 * DAY,
   introduced: NOW.getTime() - 30 * DAY,
 })
-const progress = (due = {}) =>
+// `lesson`: day 50 in progress with this many new sentences so far, or null for day 49 just done.
+const progress = (due = {}, lesson = null) =>
   JSON.stringify({
     version: 2,
     course: 3,
@@ -55,21 +56,37 @@ const progress = (due = {}) =>
     cards: Object.fromEntries(
       Array.from({ length: LEARNED }, (_, i) => [i, due[i] ? card(NOW.getTime() - 60_000, due[i]) : card(NOW.getTime() + ((i % 20) + 1) * DAY, 6)]),
     ),
-    lesson: null,
+    lesson:
+      lesson === null
+        ? null
+        : {
+            started: NOW.getTime() - 30 * 60_000,
+            day: '2027-01-21',
+            clock: { activeMs: 26 * 60_000, lastActive: NOW.getTime() - 60_000 },
+            introduced: Array.from({ length: lesson }, (_, k) => LEARNED - lesson + k),
+            firstTry: {},
+            passes: {},
+            sinceNew: 0,
+            reviewed: lesson,
+            goal: 40,
+            bonus: 0,
+            done: null,
+          },
     history: [],
     accepted: {},
     extra: {},
     reviews: [],
     model: null,
     started: NOW.getTime() - 49 * DAY,
+    daysDone: 49,
     stories: [],
     savedAt: NOW.getTime() - 3_600_000,
   })
 
-const start = (page) => page.getByRole('button', { name: /practice/ }).click()
+const start = (page) => page.getByRole('button', { name: /^(Start|Continue) day \d+$/ }).click()
 const screens = {
-  // 40 reviews due today, and the day's 40 new sentences.
-  home: { progress: progress(Object.fromEntries(Array.from({ length: 40 }, (_, k) => [LEARNED - 40 + k, 5]))), show: async () => {} },
+  // Day 50 under way: 12 of the day's 40 new sentences done, and its reviews still due.
+  home: { progress: progress(Object.fromEntries(Array.from({ length: 28 }, (_, k) => [LEARNED - 40 + k, 5])), 12), show: async () => {} },
   // Nothing due, so the next new sentence comes at once: "Dieser Sessel gefällt mir." with its Austrian word.
   intro: {
     progress: progress(),
@@ -84,7 +101,7 @@ const screens = {
     show: async (page) => {
       await start(page)
       await page.getByText('What does it mean?').waitFor()
-      await page.keyboard.press('Space')
+      await page.keyboard.press('Enter')
       await page.getByRole('button', { name: /Knew it/ }).waitFor()
     },
   },
@@ -122,7 +139,7 @@ async function screenshot(browser, { scheme, phone, screen }) {
   await page.route('**/api/**', (route) => route.fulfill({ status: 204 }))
   await page.route('**/sentences/phrases.json', (route) => route.fulfill({ json: [] }))
   await page.goto(`http://localhost:${PORT}`)
-  await page.getByRole('button', { name: /practice/ }).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: /^(Start|Continue) day \d+$/ }).waitFor({ state: 'visible' })
   await page.waitForFunction(() => !document.querySelector('button[disabled]'))
   await screens[screen].show(page)
   await page.waitForTimeout(300)

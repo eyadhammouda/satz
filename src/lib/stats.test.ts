@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { emptyProgress, endLesson, introduce, recordAnswer, startLesson } from './lesson'
-import { computeStats } from './stats'
+import { activeByDay, computeStats } from './stats'
+import { ping } from './timer'
 
 const MIN = 60_000
 const DAY = 86_400_000
@@ -35,6 +36,28 @@ describe('computeStats', () => {
     expect(s.remembered).toBeGreaterThan(0.85)
     expect(s.strength.fresh).toBe(3)
     expect(s.dueTomorrow).toBeGreaterThanOrEqual(1)
+  })
+
+  it('counts a challenge day that runs over two evenings on both calendar days', () => {
+    // One session: 10 minutes on Monday evening, 15 minutes on Tuesday evening, never closed in between.
+    let p = startLesson(emptyProgress(), START)
+    let clock = p.lesson!.clock
+    for (let t = MIN; t <= 10 * MIN; t += MIN) clock = ping(clock, START + t)
+    for (let t = 0; t <= 15 * MIN; t += MIN) clock = ping(clock, START + DAY + t)
+    p = { ...p, lesson: { ...p.lesson!, clock } }
+    const byDay = activeByDay(p)
+    expect(byDay.get('2026-10-06')).toBe(10 * MIN)
+    expect(byDay.get('2026-10-07')).toBe(15 * MIN)
+    const s = computeStats(p, START + DAY + 20 * MIN)
+    expect(s.minutes.at(-1)?.minutes).toBe(15)
+    expect(s.minutes.at(-2)?.minutes).toBe(10)
+    expect(s.streak).toBe(2)
+  })
+
+  it('counts time from clocks saved before they counted days on the day the session started', () => {
+    const p = startLesson(emptyProgress(), START)
+    const old = { ...p, lesson: { ...p.lesson!, clock: { activeMs: 30 * MIN, lastActive: null } } }
+    expect(activeByDay(old).get('2026-10-06')).toBe(30 * MIN)
   })
 
   it('keeps the streak until a day is missed', () => {

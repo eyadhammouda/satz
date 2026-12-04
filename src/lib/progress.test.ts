@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COURSE_VERSION, DAILY_NEW, emptyProgress, endLesson, FRESH_START, introduce, recordAnswer, startLesson, type Progress } from './lesson'
+import { COURSE_VERSION, currentDay, DAILY_NEW, dayFinished, dayOpen, emptyProgress, endLesson, FRESH_START, introduce, recordAnswer, startLesson, type Progress } from './lesson'
 import { isBeforeFreshStart, migrateFromCourse1, parseProgress, type LegacyRow } from './progress'
 
 describe('progress storage', () => {
@@ -95,6 +95,60 @@ describe('sessions saved by the timed lessons', () => {
     expect(p.lesson!.clock.activeMs).toBe(19 * 60_000)
     expect(p.lesson!.day).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     expect(p.lesson!.goal).toBe(DAILY_NEW)
+  })
+})
+
+describe('days saved while they followed the clock', () => {
+  const HOUR = 3_600_000
+  const evening = FRESH_START + 2 * HOUR
+  /** Progress as the clock-based version saved it: no daysDone, no done. */
+  const saved = (history: { introduced: number }[], introduced: number, bonus = 0) => {
+    const p = startLesson(emptyProgress(), evening + 24 * HOUR)
+    const lesson = { ...p.lesson!, bonus, introduced: Array.from({ length: introduced }, (_, i) => 100 + i), clock: { activeMs: 95 * 60_000, lastActive: evening + 33 * HOUR } } as Record<string, unknown>
+    delete lesson.done
+    const data = { ...p, lesson, history: history.map((h, i) => ({ started: evening + i * 24 * HOUR, ended: evening + i * 24 * HOUR + HOUR, activeMs: HOUR, reviewed: 0, firstTryCorrect: 0, ...h })), savedAt: evening + 33 * HOUR } as Record<string, unknown>
+    delete data.daysDone
+    return parseProgress(JSON.parse(JSON.stringify(data)))
+  }
+
+  it('count the first day as done when it was begun one evening and finished the next night', () => {
+    const p = saved([{ introduced: 15 }], DAILY_NEW)
+    expect(p.daysDone).toBe(1)
+    expect(p.lesson!.done).toBe(evening + 33 * HOUR)
+    expect(dayFinished(p)).toBe(true)
+    expect(currentDay(p)).toBe(1)
+  })
+
+  it('count a day as done when its goal was met, even if extra sentences added after it were left', () => {
+    const p = saved([{ introduced: 15 }], DAILY_NEW + 3, 10)
+    expect(p.daysDone).toBe(1)
+    expect(dayFinished(p)).toBe(true)
+  })
+
+  it('keep a day that was not finished open, after the days that were', () => {
+    const p = saved([{ introduced: DAILY_NEW }], 12)
+    expect(p.daysDone).toBe(1)
+    expect(dayOpen(p)).toBe(true)
+    expect(currentDay(p)).toBe(2)
+  })
+
+  it('trust records that say whether their day was done, whatever its goal', () => {
+    const p = saved([{ introduced: 22, goal: 22, done: true } as { introduced: number }, { introduced: 30, goal: 25 } as { introduced: number }], 5)
+    expect(p.daysDone).toBe(2)
+    expect(currentDay(p)).toBe(3)
+  })
+
+  it('keep minutes per day in the clock and the history, and drop ones that are not valid', () => {
+    const p = saved([{ introduced: 15, byDay: { '2026-12-03': 60_000, junk: 5 } } as { introduced: number }], 5)
+    expect(p.history[0].byDay).toBeUndefined()
+    const withDays = { ...p, lesson: { ...p.lesson!, clock: { ...p.lesson!.clock, byDay: { '2026-12-04': 90_000 } } } }
+    expect(parseProgress(JSON.parse(JSON.stringify(withDays))).lesson!.clock.byDay).toEqual({ '2026-12-04': 90_000 })
+  })
+
+  it('are counted once: progress that has its days keeps them', () => {
+    const p = saved([{ introduced: 15 }], DAILY_NEW)
+    expect(parseProgress(JSON.parse(JSON.stringify(p)))).toEqual(p)
+    expect(parseProgress(JSON.parse(JSON.stringify({ ...p, daysDone: 7 }))).daysDone).toBe(7)
   })
 })
 

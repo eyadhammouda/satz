@@ -22,6 +22,28 @@ export interface Stats {
 
 const DAY = 86_400_000
 
+/**
+ * Active practice per study day, across every session, counted on the days it happened. Time a clock recorded
+ * before it counted days goes to the day its session started.
+ */
+export function activeByDay(progress: Progress): Map<string, number> {
+  const byDay = new Map<string, number>()
+  const add = (day: string, ms: number) => byDay.set(day, (byDay.get(day) ?? 0) + Math.max(0, ms))
+  const sessions = [
+    ...progress.history,
+    ...(progress.lesson ? [{ started: progress.lesson.started, activeMs: progress.lesson.clock.activeMs, byDay: progress.lesson.clock.byDay }] : []),
+  ]
+  for (const s of sessions) {
+    let counted = 0
+    for (const [day, ms] of Object.entries(s.byDay ?? {})) {
+      add(day, ms)
+      counted += ms
+    }
+    add(studyDay(s.started), s.activeMs - counted)
+  }
+  return byDay
+}
+
 export function computeStats(progress: Progress, now: number): Stats {
   const scheduler = schedulerFor(progress)
   const cards = Object.values(progress.cards)
@@ -46,9 +68,7 @@ export function computeStats(progress: Progress, now: number): Stats {
   const answered = recent.reduce((sum, h) => sum + h.reviewed, 0)
   const correct = recent.reduce((sum, h) => sum + h.firstTryCorrect, 0)
 
-  const byDay = new Map<string, number>()
-  const sessions = progress.lesson ? [...progress.history, { started: progress.lesson.started, activeMs: progress.lesson.clock.activeMs }] : progress.history
-  for (const h of sessions) byDay.set(studyDay(h.started), (byDay.get(studyDay(h.started)) ?? 0) + h.activeMs)
+  const byDay = activeByDay(progress)
   const minutes = Array.from({ length: 14 }, (_, i) => {
     const day = studyDay(now - (13 - i) * DAY)
     return { day, minutes: Math.round((byDay.get(day) ?? 0) / 60_000) }

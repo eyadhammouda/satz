@@ -27,6 +27,11 @@ export interface Voice {
   speak: (text: string, times?: number) => void
   /** The text being read aloud, or null. */
   playing: string | null
+  /**
+   * The last reading that played to its end, with a count so the same text heard again can be told apart.
+   * A reading the browser blocked or could not play does not count.
+   */
+  heard: { text: string; count: number } | null
   /** Stops whatever is playing, and any repeat still waiting. */
   stop: () => void
 }
@@ -47,6 +52,10 @@ export function useGermanVoice(): Voice | null {
   // Until a request fails, assume the natural voice is there.
   const [serverAvailable, setServerAvailable] = useState(true)
   const [playing, setPlaying] = useState<string | null>(null)
+  const [heard, setHeard] = useState<{ text: string; count: number } | null>(null)
+  const heardCount = useRef(0)
+  // The text of the current request, for `heard`.
+  const textRef = useRef<string | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   // Counts requests, so events from an earlier one are ignored.
   const requestRef = useRef(0)
@@ -66,11 +75,13 @@ export function useGermanVoice(): Voice | null {
     }
   }, [])
 
-  // Called when a reading ends. Plays the next reading after a pause, or clears `playing`.
-  const finish = useCallback((request: number, again?: () => void) => {
+  // Called when a reading ends. Plays the next reading after a pause, or clears `playing`. `played` is false when
+  // nothing could be heard (blocked or no voice).
+  const finish = useCallback((request: number, again?: () => void, played = true) => {
     if (requestRef.current !== request) return
     if (!again) {
       setPlaying(null)
+      if (played && textRef.current !== null) setHeard({ text: textRef.current, count: ++heardCount.current })
       return
     }
     repeatRef.current = setTimeout(() => {
@@ -82,7 +93,7 @@ export function useGermanVoice(): Voice | null {
   const speakWithBrowser = useCallback(
     function readAloud(text: string, request: number, times: number) {
       if (!browserVoice) {
-        finish(request)
+        finish(request, undefined, false)
         return
       }
       const again = times > 1 ? () => readAloud(text, request, times - 1) : undefined
@@ -91,7 +102,7 @@ export function useGermanVoice(): Voice | null {
       utterance.lang = 'de-DE'
       utterance.rate = 0.95
       utterance.addEventListener('end', () => finish(request, again))
-      utterance.addEventListener('error', () => finish(request))
+      utterance.addEventListener('error', () => finish(request, undefined, false))
       window.speechSynthesis.speak(utterance)
     },
     [browserVoice, finish],
@@ -120,7 +131,7 @@ export function useGermanVoice(): Voice | null {
         audio.addEventListener('error', fallBack, { once: true })
         audio.play().catch((error: unknown) => {
           // A blocked autoplay is not a missing voice. Anything else falls back.
-          if (error instanceof DOMException && error.name === 'NotAllowedError') finish(request)
+          if (error instanceof DOMException && error.name === 'NotAllowedError') finish(request, undefined, false)
           else fallBack()
         })
       })
@@ -136,6 +147,7 @@ export function useGermanVoice(): Voice | null {
       audioRef.current?.pause()
       audioRef.current = null
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+      textRef.current = text
       setPlaying(text)
       play(text, request, Math.max(1, times))
     },
@@ -153,5 +165,5 @@ export function useGermanVoice(): Voice | null {
   }, [])
 
   const canSpeak = serverAvailable || browserVoice !== null
-  return useMemo(() => (canSpeak ? { speak, playing, stop } : null), [canSpeak, speak, playing, stop])
+  return useMemo(() => (canSpeak ? { speak, playing, heard, stop } : null), [canSpeak, speak, playing, heard, stop])
 }

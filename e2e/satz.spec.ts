@@ -5,6 +5,10 @@ import { expect, test, type Page } from '@playwright/test'
 const START = new Date(2026, 11, 20, 18, 0)
 const MIN = 60_000
 const DAY = 86_400_000
+/** The home screen's main button: "Start day 3", "Continue day 3". */
+const START_DAY = /^(Start|Continue) day \d+$/
+/** The heading when a day's goal is done: "Day 3 is done". */
+const DAY_DONE = /^Day \d+ is done$/
 
 /** Fails the test on any console warning or error. */
 function watchConsole(page: Page) {
@@ -60,7 +64,7 @@ async function open(page: Page, at = START) {
   await fakeVoice(page)
   await page.clock.install({ time: at })
   await page.goto('/')
-  await expect(page.getByRole('button', { name: "Start today's practice" })).toBeEnabled()
+  await expect(page.getByRole('button', { name: START_DAY })).toBeEnabled()
 }
 
 /** Seeds saved progress before the app loads. */
@@ -89,7 +93,7 @@ const reviewCard = (reps: number, at: number) => ({
 
 /** What is on screen now: the card's label, its German if shown, and whether it waits for a grade. */
 async function cardKey(page: Page) {
-  if (await page.getByRole('heading', { name: "Today's goal is done" }).isVisible()) return 'done'
+  if (await page.getByRole('heading', { name: DAY_DONE }).isVisible()) return 'done'
   const l = (await label(page).textContent()) ?? ''
   const g = (await german(page).count()) ? ((await german(page).textContent()) ?? '') : ''
   const grading = await page.getByRole('button', { name: /Knew it|Said it/ }).isVisible()
@@ -104,19 +108,29 @@ async function next(page: Page) {
   await expect.poll(() => cardKey(page)).not.toBe(before)
 }
 
-/** Answers whatever card is on screen: past a new sentence, or show and "Got it" on a test. */
+/**
+ * Answers whatever is on screen: past a new sentence, through a short pause, or show and grade a check.
+ * Grading clicks, because keys briefly wait after an answer shows itself; the keys have their own tests.
+ */
 async function answer(page: Page, pass = true) {
   await expect(label(page)).toBeVisible()
-  if ((await label(page).textContent()) === 'New sentence') {
+  const text = await label(page).textContent()
+  if (text === 'New sentence') {
     await next(page)
     return 'intro'
   }
-  if (!(await page.getByRole('button', { name: /Knew it|Said it/ }).isVisible())) {
-    await page.keyboard.press('Space')
-    await expect(page.getByRole('button', { name: /Knew it|Said it/ })).toBeVisible()
+  if (text === 'Short pause') {
+    await page.clock.fastForward(MIN)
+    await expect(label(page)).not.toHaveText('Short pause')
+    return 'pause'
+  }
+  const knew = page.getByRole('button', { name: /Knew it|Said it/ })
+  if (!(await knew.isVisible())) {
+    await page.keyboard.press('Enter')
+    await expect(knew).toBeVisible()
   }
   const before = await cardKey(page)
-  await page.keyboard.press(pass ? '2' : '1')
+  await (pass ? knew : page.getByRole('button', { name: /Didn't know|Not yet/ })).click()
   await expect.poll(() => cardKey(page)).not.toBe(before)
   return 'test'
 }
@@ -129,12 +143,15 @@ test('home shows the day of the year, the goal and the stories', async ({ page }
   await expect(page.getByRole('tab')).toHaveCount(0)
   // The AI conversation only starts on day 30.
   await expect(page.getByText("Today's conversation")).toHaveCount(0)
+  for (const name of ['See progress', 'Export', 'Import', 'Sign out']) await expect(page.getByRole('button', { name })).toBeVisible()
+  // The credits are on the progress page, not here.
+  await expect(page.getByText(/Tatoeba/)).toHaveCount(0)
 })
 
 test('a new sentence plays twice, then about a minute later it is checked by listening', async ({ page }) => {
   const problems = watchConsole(page)
   await open(page)
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await expect(label(page)).toHaveText('New sentence')
   const first = (await german(page).textContent())!
   await expect.poll(() => played(page)).toEqual([first])
@@ -148,18 +165,99 @@ test('a new sentence plays twice, then about a minute later it is checked by lis
   await expect(label(page)).toHaveText('Quick check')
   await expect(page.getByText('What does it mean?')).toBeVisible()
   await expect.poll(async () => (await played(page)).at(-1)).toBe(first)
+  // Space plays the sentence again, Enter shows the answer, Enter again is "Knew it".
+  const plays = (await played(page)).length
   await page.keyboard.press('Space')
+  await expect.poll(async () => (await played(page)).length).toBe(plays + 1)
+  await expect(german(page)).toHaveCount(0)
+  await page.keyboard.press('Enter')
   await expect(german(page)).toHaveText(first)
-  await page.keyboard.press('2')
+  await page.keyboard.press('Enter')
+  await expect(label(page)).not.toHaveText('Quick check')
+  expect((await progress(page)).reviews.at(-1)).toEqual([0, expect.any(Number), 3])
   await expect(page.getByRole('status')).toContainText('of 40 new')
   expect(problems).toEqual([])
+})
+
+test('a listening check shows its answer by itself a few seconds after Peter finishes', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: START_DAY }).click()
+  const first = (await german(page).textContent())!
+  await next(page)
+  await page.clock.fastForward(MIN)
+  await next(page)
+  await expect(label(page)).toHaveText('Quick check')
+  await expect.poll(async () => (await played(page)).at(-1)).toBe(first)
+  const knew = page.getByRole('button', { name: 'Knew it' })
+  await expect(knew).toBeHidden()
+  await page.clock.fastForward(3_100)
+  await expect(knew).toBeVisible()
+  await expect(german(page)).toHaveText(first)
+  // An Enter pressed just as the answer appears was meant for "Show", so it does not count as "Knew it".
+  await page.keyboard.press('Enter')
+  await expect(knew).toBeVisible()
+  await page.clock.fastForward(1_000)
+  await page.keyboard.press('Enter')
+  await expect(knew).toBeHidden()
+  expect((await progress(page)).reviews).toHaveLength(1)
+})
+
+test('a listening check waits for Enter when the audio could not play', async ({ page }) => {
+  await fakeVoice(page)
+  // The browser blocks the audio, as iOS can.
+  await page.addInitScript(() => {
+    class Blocked extends EventTarget {
+      constructor(public src: string) {
+        super()
+      }
+      play() {
+        return Promise.reject(new DOMException('blocked', 'NotAllowedError'))
+      }
+      pause() {}
+    }
+    Object.assign(window, { Audio: Blocked })
+  })
+  await page.clock.install({ time: START })
+  await page.goto('/')
+  await page.getByRole('button', { name: START_DAY }).click()
+  await expect(label(page)).toHaveText('New sentence')
+  await page.keyboard.press('Enter')
+  await page.clock.fastForward(MIN)
+  await expect(label(page)).toHaveText('New sentence')
+  await page.keyboard.press('Enter')
+  await expect(label(page)).toHaveText('Quick check')
+  await page.clock.fastForward(5_000)
+  await expect(page.getByRole('button', { name: 'Knew it' })).toBeHidden()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Knew it' })).toBeVisible()
+})
+
+test('a sentence just seen is never checked at once: a short pause comes first', async ({ page }) => {
+  await open(page)
+  await page.getByRole('button', { name: START_DAY }).click()
+  // Ten new sentences in a few seconds, faster than any of them can be checked.
+  for (let i = 0; i < 10; i++) await next(page)
+  await expect(label(page)).toHaveText('Short pause')
+  await expect(page.getByRole('timer')).toContainText(/Next check in 0:\d\d/)
+  // Enter out of habit does not skip it.
+  await page.keyboard.press('Enter')
+  await expect(label(page)).toHaveText('Short pause')
+  await page.getByRole('button', { name: 'Check now' }).click()
+  await expect(label(page)).toHaveText('Quick check')
+  // Without "Check now", the pause ends by itself once the minute is up.
+  await answer(page)
+  await expect(label(page)).toHaveText(/Short pause|Quick check/)
+  if ((await label(page).textContent()) === 'Short pause') {
+    await page.clock.fastForward(MIN)
+    await expect(label(page)).toHaveText('Quick check')
+  }
 })
 
 test('an everyday phrase opens the day, with its note, and the course carries on after it', async ({ page }) => {
   await fakeVoice(page, [['Servus!', 'Hi! / Bye!', 'Informal, with people you say du to.'], ['Passt schon.', "It's fine."]])
   await page.clock.install({ time: START })
   await page.goto('/')
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await expect(label(page)).toHaveText('New phrase')
   await expect(german(page)).toHaveText('Servus!')
   await expect(page.getByText('Informal, with people you say du to.')).toBeVisible()
@@ -173,7 +271,7 @@ test('an everyday phrase opens the day, with its note, and the course carries on
 
 test('the underlined new word plays on its own', async ({ page }) => {
   await open(page)
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   const word = german(page).getByRole('button')
   await expect(word).toBeVisible()
   const text = (await word.textContent())!
@@ -183,14 +281,15 @@ test('the underlined new word plays on its own', async ({ page }) => {
 
 test('a missed sentence comes back within minutes', async ({ page }) => {
   await open(page)
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   const first = (await german(page).textContent())!
   await next(page)
   await page.clock.fastForward(MIN)
   await next(page)
   await expect(label(page)).toHaveText('Quick check')
-  await page.keyboard.press('Space')
+  await page.keyboard.press('Enter')
   await page.keyboard.press('1')
+  await expect(label(page)).not.toHaveText('Quick check')
   const before = (await played(page)).filter((t) => t === first).length
   for (let i = 0; i < 12; i++) {
     await page.clock.fastForward(MIN)
@@ -203,31 +302,78 @@ test('a missed sentence comes back within minutes', async ({ page }) => {
 test('a whole first day: 40 new sentences, each checked, then the goal is done', async ({ page }) => {
   test.setTimeout(240_000)
   await open(page)
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   let intros = 0
+  let tests = 0
   for (let i = 0; i < 400; i++) {
-    if (await page.getByRole('heading', { name: "Today's goal is done" }).isVisible()) break
-    if ((await answer(page)) === 'intro') intros++
+    if (await page.getByRole('heading', { name: DAY_DONE }).isVisible()) break
+    const did = await answer(page)
+    if (did === 'intro') intros++
+    if (did === 'test') tests++
   }
-  await expect(page.getByRole('heading', { name: "Today's goal is done" })).toBeVisible()
+  await expect(page.getByRole('heading', { name: DAY_DONE })).toBeVisible()
   expect(intros).toBe(40)
+  expect(tests).toBe(80)
+  await expect(page.getByRole('heading', { name: 'Day 1 is done' })).toBeVisible()
   await expect(page.locator('dd').first()).toHaveText('40')
 
   await page.getByRole('button', { name: '10 more new sentences' }).click()
   await expect(label(page)).toHaveText('New sentence')
   await page.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByText(/40 of 50 new sentences done/)).toBeVisible()
+  // Day 1 stays done. The next start, whenever it comes, begins day 2.
+  await expect(page.getByRole('heading', { name: 'Day 1 of 365' })).toBeVisible()
+  await expect(page.getByText('Done. Day 2 begins whenever you start it.')).toBeVisible()
+  await page.getByRole('button', { name: 'Start day 2' }).click()
+  await expect(label(page)).toHaveText('New sentence')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('heading', { name: 'Day 2 of 365' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue day 2' })).toBeVisible()
+})
+
+test('a day lasts until its goal is done: two evenings later it is still day 1', async ({ page }) => {
+  await fakeVoice(page)
+  const at = START.getTime()
+  await page.clock.install({ time: at + 2 * DAY })
+  const cards = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, { ...reviewCard(2, at), due: at + 5 * DAY, introduced: at + i * MIN }]))
+  const lesson = { started: at, day: '2026-12-20', clock: { activeMs: 12 * MIN, lastActive: at + 12 * MIN }, introduced: Object.keys(cards).map(Number), firstTry: {}, passes: {}, sinceNew: 0, reviewed: 0, goal: 40, bonus: 0, done: null }
+  await seed(page, { version: 2, course: 3, next: 10, cards, lesson, history: [], accepted: {}, extra: {}, reviews: [], started: at, daysDone: 0, stories: [] })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Day 1 of 365' })).toBeVisible()
+  await expect(page.getByText('10 of 40 new sentences done')).toBeVisible()
+  await page.getByRole('button', { name: 'Continue day 1' }).click()
+  await expect(page.getByRole('status')).toContainText('10 of 40 new')
+})
+
+test('progress from when days followed the clock: a first day finished after midnight is day 1, done', async ({ page }) => {
+  await fakeVoice(page)
+  const at = START.getTime()
+  // Begun one evening (15 new sentences), finished the next night at 01:00 (40 more), then saved by the old version.
+  const done = at + DAY + 7 * 60 * MIN
+  await page.clock.install({ time: done + 18 * 60 * MIN })
+  const cards = Object.fromEntries(Array.from({ length: 55 }, (_, i) => [i, { ...reviewCard(2, at), due: done + DAY, introduced: at + i * MIN }]))
+  const lesson = { started: at + DAY, day: '2026-12-21', clock: { activeMs: 95 * MIN, lastActive: done }, introduced: Array.from({ length: 40 }, (_, i) => 15 + i), firstTry: {}, passes: {}, sinceNew: 0, reviewed: 80, goal: 40, bonus: 0 }
+  const history = [{ started: at, ended: at + 40 * MIN, activeMs: 35 * MIN, introduced: 15, reviewed: 30, firstTryCorrect: 25 }]
+  await seed(page, { version: 2, course: 3, next: 55, cards, lesson, history, accepted: {}, extra: {}, reviews: [], started: at, stories: [] })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Day 1 of 365' })).toBeVisible()
+  await expect(page.getByText('Done. Day 2 begins whenever you start it.')).toBeVisible()
+  await page.getByRole('button', { name: 'Start day 2' }).click()
+  await expect(page.getByRole('status')).toContainText('0 of 40 new')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('heading', { name: 'Day 2 of 365' })).toBeVisible()
+  expect((await progress(page)).daysDone).toBe(1)
 })
 
 test("the next day opens with yesterday's sentences, checked by listening", async ({ page }) => {
   await fakeVoice(page)
   await page.clock.install({ time: START })
   const at = START.getTime()
-  await seed(page, { version: 2, course: 3, next: 3, cards: { 0: reviewCard(3, at), 1: reviewCard(3, at), 2: reviewCard(3, at) }, lesson: null, history: [], accepted: {}, extra: {}, reviews: [], started: at - 5 * DAY, stories: [] })
+  await seed(page, { version: 2, course: 3, next: 3, cards: { 0: reviewCard(3, at), 1: reviewCard(3, at), 2: reviewCard(3, at) }, lesson: null, history: [], accepted: {}, extra: {}, reviews: [], started: at - 5 * DAY, daysDone: 5, stories: [] })
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Day 6 of 365' })).toBeVisible()
-  await expect(page.getByText('Today: 40 new sentences and 3 reviews')).toBeVisible()
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  // Day 5 is done; day 6 begins with the next start.
+  await expect(page.getByRole('heading', { name: 'Day 5 of 365' })).toBeVisible()
+  await page.getByRole('button', { name: 'Start day 6' }).click()
+  await expect(page.getByRole('status')).toContainText('0 of 40 new · 3 reviews')
   for (let i = 0; i < 3; i++) {
     await expect(label(page)).toHaveText('Review')
     await expect(page.getByRole('button', { name: 'Play again' })).toBeVisible()
@@ -244,7 +390,7 @@ test('a speaking review shows the English, then plays the German', async ({ page
   await page.goto('/')
   const [first, english] = await page.evaluate(async () => (await (await fetch('/sentences/000.json')).json())[0] as [number, string, string])
     .then((row) => [row[1], row[2]])
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await expect(label(page)).toHaveText('Say it in German')
   await expect(page.getByText(english, { exact: true })).toBeVisible()
   await expect(german(page)).toHaveCount(0)
@@ -281,10 +427,10 @@ test('progress from the first course moves over, keeping every learned sentence'
     history: [],
     accepted: {},
   })
-  // Opened the next morning: a new day of practice.
+  // Opened the next morning: the first day is not done, so it carries on.
   await page.clock.setSystemTime(START.getTime() + 15 * 3_600_000)
   await page.goto('/')
-  await expect(page.getByRole('button', { name: "Start today's practice" })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue day 1' })).toBeVisible()
   await expect(page.locator('dd').first()).toHaveText('2')
   const p = await progress(page)
   expect(p.course).toBe(3)
@@ -315,23 +461,23 @@ test('progress from before the fresh start is set aside, so the year begins at d
 test('from day 30, home offers a daily AI conversation with a prompt to copy', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await fakeVoice(page)
-  // Day 41, counted from a start after the fresh start.
+  // Day 41 is done; its conversation is still on offer until day 42 starts.
   const now = new Date(2027, 0, 20, 18, 0)
   await page.clock.install({ time: now })
   const at = now.getTime()
   const card = { ...reviewCard(3, at + DAY), introduced: at - DAY }
-  await seed(page, { version: 2, course: 3, next: 3, cards: { 0: card, 1: card, 2: card }, lesson: null, history: [], accepted: {}, extra: {}, reviews: [], started: at - 40 * DAY, stories: [] })
+  await seed(page, { version: 2, course: 3, next: 3, cards: { 0: card, 1: card, 2: card }, lesson: null, history: [], accepted: {}, extra: {}, reviews: [], started: at - 40 * DAY, daysDone: 41, stories: [] })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Day 41 of 365' })).toBeVisible()
   await expect(page.getByText("Today's conversation · 5 minutes")).toBeVisible()
-  await page.getByRole('button', { name: 'Copy the prompt' }).click()
+  await page.getByRole('button', { name: 'Copy prompt' }).click()
   await expect(page.getByText('Prompt copied')).toBeVisible()
   const prompt = await page.evaluate(() => navigator.clipboard.readText())
   expect(prompt).toContain("Today's topic:")
   expect(prompt).toContain('about 5 minutes')
   await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Done today' })).toBeDisabled()
-  expect((await progress(page)).talks).toEqual(['2027-01-20'])
+  expect((await progress(page)).talks).toEqual(['41'])
 })
 
 test('a new word shows its dictionary note', async ({ page }) => {
@@ -342,27 +488,30 @@ test('a new word shows its dictionary note', async ({ page }) => {
     return [rows[0][4], glosses[rows[0][4]]] as [string, [string, string, string]]
   })
   expect(note, `a note for ${word}`).toBeTruthy()
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await expect(page.getByText(`: ${note[2]}`, { exact: false })).toBeVisible()
 })
 
 test('the progress page shows sentences learned, minutes and the memory model', async ({ page }) => {
   const problems = watchConsole(page)
   await open(page)
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await next(page)
   await next(page)
   await page.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByText(/tuned to your memory after 200 answers/)).toBeVisible()
   await page.getByRole('button', { name: 'See progress' }).click()
   await expect(page.getByRole('heading', { name: 'Progress' })).toBeVisible()
   await expect(page.locator('dd').first()).toHaveText('2')
   await expect(page.getByRole('img', { name: /Minutes studied/ })).toBeVisible()
   await expect(page.getByText('Your memory model')).toBeVisible()
+  await expect(page.getByText(/After 200 answers \(0 so far\)/)).toBeVisible()
+  // The credits live here, at the bottom.
+  await expect(page.getByRole('link', { name: 'Tatoeba' })).toBeVisible()
+  await expect(page.getByText(/Voice by ElevenLabs/)).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   expect(overflow).toBeLessThanOrEqual(0)
   await page.getByRole('button', { name: 'Back' }).click()
-  await expect(page.getByRole('button', { name: /practice/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: START_DAY })).toBeVisible()
   expect(problems).toEqual([])
 })
 
@@ -379,14 +528,17 @@ test('after enough answers, reviews are tuned to a fitted model', async ({ page 
   const reviews = Array.from({ length: 250 }, (_, i) => [i % 50, START.getTime() - (250 - i) * 60_000, i % 7 === 0 ? 1 : 3])
   await page.addInitScript((data) => localStorage.setItem('satz.v2', data), JSON.stringify({ version: 2, course: 3, next: 0, cards: {}, lesson: null, history: [], accepted: {}, extra: {}, reviews }))
   await page.goto('/')
-  await expect(page.getByText(/tuned to your memory, from 250 answers, 25% more accurate/)).toBeVisible()
+  await expect.poll(() => progress(page).then((p) => p.model?.reviews)).toBe(250)
+  await page.getByRole('button', { name: 'See progress' }).click()
+  await expect(page.getByText(/Fitted to your 250 answers/)).toBeVisible()
+  await expect(page.getByText(/25% better than the average learner model/)).toBeVisible()
   expect(posted!.reviews).toHaveLength(250)
   expect((await progress(page)).model.parameters).toHaveLength(21)
 })
 
 test('progress survives reload, and export then import restores it', async ({ page, browser }) => {
   await open(page)
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await next(page)
   await next(page)
   await page.getByRole('button', { name: 'Close' }).click()
@@ -459,7 +611,7 @@ test('leaving the app saves the progress to the server, compressed', async ({ pa
     if (route.request().method() === 'PUT') saves.push(route.request().postDataBuffer()!)
     return route.fulfill({ status: 204 })
   })
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await next(page)
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { value: true, configurable: true })
@@ -479,11 +631,12 @@ test('usable at 360px wide in dark mode', async ({ page }) => {
   expect(bg).not.toBe('rgb(255, 255, 255)')
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   expect(await overflow()).toBeLessThanOrEqual(0)
-  await page.getByRole('button', { name: "Start today's practice" }).click()
+  await page.getByRole('button', { name: START_DAY }).click()
   await next(page)
   await page.clock.fastForward(MIN)
   await next(page)
-  await page.keyboard.press('Space')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: /Knew it|Said it/ })).toBeVisible()
   expect(await overflow()).toBeLessThanOrEqual(0)
   const height = await page.getByRole('button', { name: /Knew it|Said it/ }).evaluate((el) => el.getBoundingClientRect().height)
   expect(height).toBeGreaterThanOrEqual(44)
