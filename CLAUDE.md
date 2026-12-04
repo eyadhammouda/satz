@@ -46,7 +46,7 @@ Based on research into retrieval practice, the production effect, spacing and FS
 - **Stories:** `public/stories/stories.json`, `{ bundle, stories: [{ id, level, title, titleEn, sentences: [[german, english, start?, end?]] }] }`. Each story uses only words from course sentences before its level, checked by `~/projects/satz-audio/scripts/check_story.py`.
 - **Migration from course 1:** `public/sentences/legacy-v1.json` and `migrateFromCourse1` in `progress.ts`, unchanged; it lands on the current course.
 - **Progress:** localStorage key `satz.v2` (and the server copy, see `api/progress.ts`), type `Progress` in `lesson.ts`, parsed in `src/lib/progress.ts`. It holds the course version, cards keyed by course position (negative for extras), `next`, today's session (`day`, `goal`, `bonus`, `reviewed`), history, accepted answers, extras, the review log, the model, `started` (the first session of the year), `daysDone`, `stories` and `talks`. Progress saved before days followed the learner gets `daysDone` from `countDays` in `progress.ts`: every session that met the daily goal counts as a day done, and an open session that met it is marked done. Export and Import write and read this JSON.
-- **Licence:** sentences are CC BY 2.0 FR, adapted. Keep the Tatoeba credit in the UI and README, and keep ids and authors in the data.
+- **Licence:** sentences are CC BY 2.0 FR, adapted. Keep the Tatoeba credit in the UI (bottom of Progress) and in `CREDITS.md`, and keep ids and authors in the data. The README is the owner's own fun page (memes since 2026-12-04): leave its words alone.
 
 ## Server (Vercel)
 
@@ -61,7 +61,7 @@ Based on research into retrieval practice, the production effect, spacing and FS
 ## Stack and commands
 
 - Vite, React 19, TypeScript, Tailwind 4, shadcn/ui (radix), lucide icons, sonner. No router or state library.
-- `npm run dev`, `npm test` (Vitest: lib, api, middleware), `npm run test:e2e` (Playwright on a production build, with a fake clock), `npm run lint` (oxlint), `npm run build`, `npm run screenshots` (README images, needs Node 22 and cutaway in `~/.cutaway`).
+- `npm run dev`, `npm test` (Vitest: lib, api, middleware), `npm run test:e2e` (Playwright on a production build, with a fake clock), `npm run lint` (oxlint), `npm run build`, `npm run screenshots` (app screenshots in `docs/`, no longer shown in the README; needs Node 22 and cutaway in `~/.cutaway`).
 - Local Playwright: the cached Chromium may not match the Playwright version. Set `PW_CHROMIUM_PATH` to a Chromium binary under `~/Library/Caches/ms-playwright`.
 
 ## Working rules for this repo
