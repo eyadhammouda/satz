@@ -132,6 +132,19 @@ describe('days saved while they followed the clock', () => {
     expect(currentDay(p)).toBe(2)
   })
 
+  it('trust records that say whether their day was done, whatever its goal', () => {
+    const p = saved([{ introduced: 22, goal: 22, done: true } as { introduced: number }, { introduced: 30, goal: 25 } as { introduced: number }], 5)
+    expect(p.daysDone).toBe(2)
+    expect(currentDay(p)).toBe(3)
+  })
+
+  it('keep minutes per day in the clock and the history, and drop ones that are not valid', () => {
+    const p = saved([{ introduced: 15, byDay: { '2026-12-03': 60_000, junk: 5 } } as { introduced: number }], 5)
+    expect(p.history[0].byDay).toBeUndefined()
+    const withDays = { ...p, lesson: { ...p.lesson!, clock: { ...p.lesson!.clock, byDay: { '2026-12-04': 90_000 } } } }
+    expect(parseProgress(JSON.parse(JSON.stringify(withDays))).lesson!.clock.byDay).toEqual({ '2026-12-04': 90_000 })
+  })
+
   it('are counted once: progress that has its days keeps them', () => {
     const p = saved([{ introduced: 15 }], DAILY_NEW)
     expect(parseProgress(JSON.parse(JSON.stringify(p)))).toEqual(p)

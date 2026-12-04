@@ -7,6 +7,7 @@ import { coverageAt, ensureLoaded, getSentence, loadCoverage, type Coverage } fr
 import { studyDay } from '@/lib/day'
 import { CHALLENGE_DAYS, currentDay, dayFinished, dayOpen, dayPlan, emptyProgress, isPhrase, type Progress } from '@/lib/lesson'
 import { exportProgress, readProgressFile } from '@/lib/progress'
+import { activeByDay } from '@/lib/stats'
 import { talkFor, talkPrompt } from '@/lib/talk'
 
 /** Every block on the home screen shares this width, so their edges line up. */
@@ -48,9 +49,8 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
   const open = dayOpen(progress)
   const done = dayFinished(progress)
   const courseDone = total !== null && progress.next >= total && plan.dueReviews === 0
-  // Minutes of the day in progress, or of the day just finished.
-  const minutesMs = progress.lesson ? progress.lesson.clock.activeMs : done ? (progress.history.at(-1)?.activeMs ?? 0) : 0
-  const minutes = Math.round(minutesMs / 60_000)
+  // Minutes practised today by the calendar (04:00 to 04:00), wherever the challenge day began.
+  const minutes = Math.round((activeByDay(progress).get(today) ?? 0) / 60_000)
   const understood = coverageAt(coverage, learned)
 
   const importFile = async (file: File) => {
@@ -69,7 +69,7 @@ export default function Home({ state, failed, onStart, onImport, onShowProgress,
         Satz
       </p>
       <h1 className="mt-6 text-[44px] leading-none font-semibold tracking-[-0.03em] tabular-nums">
-        Day {Math.min(day, CHALLENGE_DAYS)} of {CHALLENGE_DAYS}
+        {day <= CHALLENGE_DAYS ? `Day ${day} of ${CHALLENGE_DAYS}` : `Day ${day}`}
       </h1>
       <p className="mt-4 max-w-[360px] text-[17px] text-muted-foreground">
         {courseDone

@@ -172,27 +172,29 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
     return () => clearTimeout(timer)
   }, [step])
 
-  // A listening check shows its answer AUTO_SHOW_MS after Peter finishes. Enter still shows it at once.
-  const heard = useRef(false)
+  // A listening check shows its answer AUTO_SHOW_MS after Peter has read it to the end: only a reading heard during
+  // this card counts, and none if the audio could not play. Enter still shows it at once.
+  const heardBefore = useRef(0)
+  const markCard = useEffectEvent(() => {
+    heardBefore.current = voice?.heard?.count ?? 0
+  })
+  useEffect(() => {
+    markCard()
+  }, [round])
   const autoShownAt = useRef(0)
   const autoShow = useEffectEvent(() => {
     autoShownAt.current = Date.now()
     reveal()
   })
-  useEffect(() => {
-    heard.current = false
-  }, [round])
   const german = sentence?.german
+  const heardCount = voice?.heard?.count ?? 0
+  const heardText = voice?.heard?.text
   useEffect(() => {
     if (step?.kind !== 'test' || step.mode !== 'listen' || phase !== 'question' || !german) return
-    if (voice?.playing === german) {
-      heard.current = true
-      return
-    }
-    if (voice?.playing !== null || !heard.current) return
+    if (voice?.playing != null || heardText !== german || heardCount <= heardBefore.current) return
     const timer = setTimeout(() => autoShow(), AUTO_SHOW_MS)
     return () => clearTimeout(timer)
-  }, [voice?.playing, phase, step, german])
+  }, [voice?.playing, heardCount, heardText, phase, step, german])
 
   const grade = (pass: boolean) => {
     if (step?.kind !== 'test' || phase !== 'answer') return
@@ -202,7 +204,11 @@ export default function Lesson({ progress, total, setProgress, onClose }: Props)
   }
 
   const close = () => {
-    setProgress((p) => (summary || step?.kind === 'done' ? endLesson(p, Date.now()) : p))
+    setProgress((p) => {
+      if (!p.lesson || !(summary || step?.kind === 'done')) return p
+      // A start with nothing to practise (the course is complete and nothing is due) leaves no record.
+      return p.lesson.introduced.length > 0 || p.lesson.reviewed > 0 ? endLesson(p, Date.now()) : { ...p, lesson: null }
+    })
     onClose()
   }
 
@@ -475,10 +481,14 @@ function Summary({
   onDone: () => void
 }) {
   const minutes = record ? Math.round(record.activeMs / 60_000) : 0
+  // Nothing was due and nothing was new: no day was done (see finishDay).
+  const idle = !record || (record.introduced === 0 && record.reviewed === 0)
   return (
     <main className="fade-in flex flex-1 flex-col items-center pt-[14vh] text-center">
-      {!empty && <CircleCheck className="mb-4 size-12 text-emerald-500" aria-hidden />}
-      <h1 className="text-[30px] leading-tight font-semibold tracking-tight">{empty ? 'Course complete' : `Day ${day} is done`}</h1>
+      {!empty && !idle && <CircleCheck className="mb-4 size-12 text-emerald-500" aria-hidden />}
+      <h1 className="text-[30px] leading-tight font-semibold tracking-tight">
+        {empty ? 'Course complete' : idle ? 'Nothing to practise right now' : `Day ${day} is done`}
+      </h1>
       <dl className="mt-10 grid w-full max-w-[360px] grid-cols-3 gap-4 tabular-nums">
         <Stat label="New sentences" value={record?.introduced ?? 0} />
         <Stat label="Practised" value={record?.reviewed ?? 0} />

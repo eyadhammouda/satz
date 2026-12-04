@@ -43,6 +43,14 @@ function parseCard(value: unknown): StoredCard | null {
   }
 }
 
+/** Active milliseconds per study day (see Clock), or undefined when missing or not valid. */
+function parseByDay(value: unknown): Record<string, number> | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const entries = Object.entries(value)
+  if (!entries.every(([day, ms]) => /^\d{4}-\d{2}-\d{2}$/.test(day) && isNumber(ms) && ms >= 0)) return undefined
+  return Object.fromEntries(entries) as Record<string, number>
+}
+
 function parseLesson(value: unknown): Lesson | null {
   if (typeof value !== 'object' || value === null) return null
   const l = value as Record<string, unknown>
@@ -52,9 +60,10 @@ function parseLesson(value: unknown): Lesson | null {
   if (!Array.isArray(l.introduced) || !l.introduced.every(isCount)) return null
   if (typeof l.firstTry !== 'object' || l.firstTry === null) return null
   if (typeof l.passes !== 'object' || l.passes === null) return null
+  const byDay = parseByDay(clock.byDay)
   return {
     started: l.started,
-    clock: { activeMs: clock.activeMs, lastActive: clock.lastActive as number | null },
+    clock: { activeMs: clock.activeMs, lastActive: clock.lastActive as number | null, ...(byDay ? { byDay } : {}) },
     introduced: l.introduced as number[],
     firstTry: l.firstTry as Record<string, boolean>,
     passes: l.passes as Record<string, number>,
@@ -73,7 +82,8 @@ function parseLesson(value: unknown): Lesson | null {
  * goal counts as a day done, and an open session that met it is marked done, so the next start begins the next day.
  */
 export function countDays(progress: Progress): Progress {
-  const finished = progress.history.filter((h) => isCount(h.introduced) && h.introduced >= DAILY_NEW).length
+  // Records written since days followed the learner say whether their day was done; older ones met a goal of 40.
+  const finished = progress.history.filter((h) => h.done === true || (isCount(h.introduced) && h.introduced >= (isCount(h.goal) ? h.goal : DAILY_NEW))).length
   const lesson = progress.lesson
   // The goal itself, not any extra sentences added after it was met.
   const met = lesson !== null && lesson.introduced.length >= lesson.goal
@@ -96,7 +106,13 @@ export function parseProgress(data: unknown): Progress {
     if (card && Number.isInteger(Number(key))) cards[key] = card
   }
   const history = Array.isArray(d.history)
-    ? (d.history as LessonRecord[]).filter((h) => h && isNumber(h.started) && isNumber(h.activeMs))
+    ? (d.history as LessonRecord[])
+        .filter((h) => h && isNumber(h.started) && isNumber(h.activeMs))
+        .map((h) => {
+          const { byDay, ...rest } = h
+          const days = parseByDay(byDay)
+          return days ? { ...rest, byDay: days } : rest
+        })
     : []
   const accepted: Record<string, string[]> = {}
   if (typeof d.accepted === 'object' && d.accepted !== null) {

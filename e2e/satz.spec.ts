@@ -202,6 +202,36 @@ test('a listening check shows its answer by itself a few seconds after Peter fin
   expect((await progress(page)).reviews).toHaveLength(1)
 })
 
+test('a listening check waits for Enter when the audio could not play', async ({ page }) => {
+  await fakeVoice(page)
+  // The browser blocks the audio, as iOS can.
+  await page.addInitScript(() => {
+    class Blocked extends EventTarget {
+      constructor(public src: string) {
+        super()
+      }
+      play() {
+        return Promise.reject(new DOMException('blocked', 'NotAllowedError'))
+      }
+      pause() {}
+    }
+    Object.assign(window, { Audio: Blocked })
+  })
+  await page.clock.install({ time: START })
+  await page.goto('/')
+  await page.getByRole('button', { name: START_DAY }).click()
+  await expect(label(page)).toHaveText('New sentence')
+  await page.keyboard.press('Enter')
+  await page.clock.fastForward(MIN)
+  await expect(label(page)).toHaveText('New sentence')
+  await page.keyboard.press('Enter')
+  await expect(label(page)).toHaveText('Quick check')
+  await page.clock.fastForward(5_000)
+  await expect(page.getByRole('button', { name: 'Knew it' })).toBeHidden()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Knew it' })).toBeVisible()
+})
+
 test('a sentence just seen is never checked at once: a short pause comes first', async ({ page }) => {
   await open(page)
   await page.getByRole('button', { name: START_DAY }).click()

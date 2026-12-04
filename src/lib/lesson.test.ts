@@ -238,7 +238,7 @@ describe('review modes', () => {
 describe('the challenge', () => {
   it('counts days by goals done, not by the calendar', () => {
     expect(currentDay(emptyProgress())).toBe(1)
-    let p = startLesson(emptyProgress(), START)
+    let p = introduce(startLesson(emptyProgress(), START), START)
     expect(p.started).toBe(START)
     expect(dayOpen(p)).toBe(true)
     // Nine calendar days later the first day is still the first day.
@@ -248,6 +248,9 @@ describe('the challenge', () => {
     expect(currentDay(p)).toBe(1)
     // A day is done once, however often its goal is reached.
     expect(finishDay(p, START + 4 * 60 * MIN)).toBe(p)
+    // A start with nothing practised in it (the course complete, nothing due) is not a day done.
+    const empty = startLesson({ ...emptyProgress(), next: TOTAL }, START)
+    expect(finishDay(empty, START + MIN)).toBe(empty)
     p = resumeOrStart(p, START + 3 * 60 * MIN + 5 * MIN)
     expect(currentDay(p)).toBe(2)
     expect(p.started).toBe(START)

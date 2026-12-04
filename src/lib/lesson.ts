@@ -116,6 +116,11 @@ export interface LessonRecord {
   introduced: number
   reviewed: number
   firstTryCorrect: number
+  /** The day's goal, and whether it was met (see finishDay). Missing in records from before days followed the learner. */
+  goal?: number
+  done?: boolean
+  /** Active milliseconds per study day (see Clock). */
+  byDay?: Record<string, number>
 }
 
 /** A sentence learned on an earlier course that is not part of the current one. It keeps being reviewed. */
@@ -258,10 +263,13 @@ export function resumeOrStart(progress: Progress, now: number): Progress {
   return startLesson(lesson ? endLesson(progress, Math.max(lesson.done ?? 0, lesson.clock.lastActive ?? 0)) : progress, now)
 }
 
-/** Marks the day's goal as done, once. Until the learner starts again, the day stays finished. */
+/**
+ * Marks the day's goal as done, once, and only for a day with some practice in it (after the whole course is
+ * learned, a start with nothing due is not a day). Until the learner starts again, the day stays finished.
+ */
 export function finishDay(progress: Progress, now: number): Progress {
   const lesson = progress.lesson
-  if (!lesson || lesson.done !== null) return progress
+  if (!lesson || lesson.done !== null || (lesson.introduced.length === 0 && lesson.reviewed === 0)) return progress
   return { ...progress, daysDone: progress.daysDone + 1, lesson: { ...lesson, done: now } }
 }
 
@@ -408,13 +416,21 @@ export function recordAnswer(progress: Progress, index: number, pass: boolean, r
 
 export function summarise(lesson: Lesson, now: number): LessonRecord {
   const answers = Object.values(lesson.firstTry)
+  const activeMs = elapsed(lesson.clock, now)
+  // The few minutes since the last activity count on the day the session ended.
+  const trailing = activeMs - lesson.clock.activeMs
+  const days = lesson.clock.byDay
+  const byDay = days && trailing > 0 ? { ...days, [studyDay(now)]: (days[studyDay(now)] ?? 0) + trailing } : days
   return {
     started: lesson.started,
     ended: now,
-    activeMs: elapsed(lesson.clock, now),
+    activeMs,
     introduced: lesson.introduced.length,
     reviewed: answers.length,
     firstTryCorrect: answers.filter(Boolean).length,
+    goal: lesson.goal,
+    done: lesson.done !== null,
+    ...(byDay ? { byDay } : {}),
   }
 }
 

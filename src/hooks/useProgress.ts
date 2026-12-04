@@ -92,15 +92,15 @@ export function useProgress() {
     }
   })
 
-  // Open while a day is in progress; a day whose goal is done counts as finished.
   const sessionOpen = state ? dayOpen(state.progress) : false
+  const sessionClosed = state ? state.progress.lesson === null : false
   useEffect(() => {
     void push(false)
   }, [state?.progress.savedAt, pulled])
-  // A finished session is saved at once.
+  // Saved at once when a day's goal is done, and again when its session closes (after any extra sentences).
   useEffect(() => {
     if (!sessionOpen) void push(true)
-  }, [sessionOpen])
+  }, [sessionOpen, sessionClosed])
   useEffect(() => {
     const onHide = () => {
       if (document.hidden) void push(true)
